@@ -1,8 +1,10 @@
 package com.hariom.attendancetracker
 
 import android.app.Application
+import com.hariom.attendancetracker.data.local.ApiKeyStore
 import com.hariom.attendancetracker.data.local.AttendanceDatabase
 import com.hariom.attendancetracker.data.local.AttendanceStatus
+import com.hariom.attendancetracker.data.local.SharedPrefsApiKeyStore
 import com.hariom.attendancetracker.data.remote.GeminiTimetableScannerService
 import com.hariom.attendancetracker.data.remote.TimetableScannerService
 import com.hariom.attendancetracker.data.repository.AttendanceRepository
@@ -52,6 +54,13 @@ class AttendanceApplication : Application() {
 
     val timetableScannerService: TimetableScannerService by lazy {
         GeminiTimetableScannerService()
+    }
+
+    val apiKeyStore: ApiKeyStore by lazy {
+        SharedPrefsApiKeyStore(
+            context = this,
+            defaultSeedKey = BuildConfig.GEMINI_API_KEY
+        )
     }
 
     override fun onCreate() {

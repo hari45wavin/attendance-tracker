@@ -21,7 +21,8 @@ class MainActivity : ComponentActivity() {
     private val importViewModel: TimetableImportViewModel by viewModels {
         TimetableImportViewModel.Factory(
             scannerService = app.timetableScannerService,
-            repository = app.repository
+            repository = app.repository,
+            apiKeyStore = app.apiKeyStore
         )
     }
 

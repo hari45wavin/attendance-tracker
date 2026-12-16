@@ -9,6 +9,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -22,8 +24,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material.icons.filled.Visibility
@@ -37,6 +42,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -62,6 +68,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.hariom.attendancetracker.data.local.maskGeminiApiKey
 import com.hariom.attendancetracker.data.remote.TimetableFilePayload
 import com.hariom.attendancetracker.ui.viewmodel.DraftTimetableSlot
 import com.hariom.attendancetracker.ui.viewmodel.TimetableImportUiState
@@ -108,6 +115,9 @@ fun TimetableImportScreen(
                     filePickerLauncher.launch(arrayOf("image/*", "application/pdf"))
                 },
                 onApiKeyChanged = viewModel::onApiKeyChanged,
+                onSaveKeysClick = { viewModel.savePastedApiKeys() },
+                onSelectSavedKey = viewModel::selectActiveApiKey,
+                onDeleteSavedKey = viewModel::deleteSavedApiKey,
                 onExtractClick = viewModel::extractTimetable
             )
         }
@@ -249,11 +259,15 @@ fun TimetableImportScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun UploadTimetableCard(
     uiState: TimetableImportUiState,
     onPickFile: () -> Unit,
     onApiKeyChanged: (String) -> Unit,
+    onSaveKeysClick: () -> Unit,
+    onSelectSavedKey: (String) -> Unit,
+    onDeleteSavedKey: (String) -> Unit,
     onExtractClick: () -> Unit
 ) {
     var showApiKey by remember { mutableStateOf(false) }
@@ -294,12 +308,84 @@ private fun UploadTimetableCard(
                 )
             }
 
+            if (uiState.savedKeys.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Key,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                        Text(
+                            text = "Saved Gemini Keys (${uiState.savedKeys.size})",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        uiState.savedKeys.forEach { savedKey ->
+                            val isSelected = savedKey.id == uiState.activeSavedKey?.id
+                            FilterChip(
+                                selected = isSelected,
+                                onClick = { onSelectSavedKey(savedKey.id) },
+                                leadingIcon = if (isSelected) {
+                                    {
+                                        Icon(
+                                            imageVector = Icons.Default.Check,
+                                            contentDescription = "Active key",
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                } else {
+                                    null
+                                },
+                                trailingIcon = {
+                                    IconButton(
+                                        onClick = { onDeleteSavedKey(savedKey.id) },
+                                        modifier = Modifier.size(20.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Close,
+                                            contentDescription = "Remove ${savedKey.label}",
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    }
+                                },
+                                label = {
+                                    Text("${savedKey.label} (${maskGeminiApiKey(savedKey.key)})")
+                                }
+                            )
+                        }
+                    }
+                    Text(
+                        text = "Saved on device. If multiple keys are saved, extraction automatically falls back if one fails.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
             OutlinedTextField(
                 value = uiState.apiKey,
                 onValueChange = onApiKeyChanged,
-                label = { Text("Gemini API Key") },
-                placeholder = { Text("Paste your Gemini API key") },
-                singleLine = true,
+                label = {
+                    Text(
+                        if (uiState.savedKeys.isEmpty()) {
+                            "Gemini API Key(s)"
+                        } else {
+                            "Add More Gemini API Key(s)"
+                        }
+                    )
+                },
+                placeholder = { Text("Paste 1 or multiple keys (comma or newline separated)") },
+                maxLines = 3,
                 visualTransformation = if (showApiKey) {
                     VisualTransformation.None
                 } else {
@@ -320,21 +406,41 @@ private fun UploadTimetableCard(
                 modifier = Modifier.fillMaxWidth()
             )
 
-            Button(
-                onClick = onExtractClick,
-                enabled = uiState.canExtract,
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                if (uiState.isExtracting) {
-                    CircularProgressIndicator(
-                        strokeWidth = 2.dp,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Extracting Classes...")
-                } else {
-                    Text("Extract Timetable")
+                OutlinedButton(
+                    onClick = onSaveKeysClick,
+                    enabled = uiState.apiKey.isNotBlank() && !uiState.isExtracting && !uiState.isSaving
+                ) {
+                    Text("Save Key(s)")
                 }
+                Button(
+                    onClick = onExtractClick,
+                    enabled = uiState.canExtract,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    if (uiState.isExtracting) {
+                        CircularProgressIndicator(
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Extracting...")
+                    } else {
+                        Text("Extract Timetable")
+                    }
+                }
+            }
+
+            uiState.keyFeedbackMessage?.let { feedback ->
+                Text(
+                    text = feedback,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
             }
         }
     }

@@ -9,12 +9,15 @@ import com.hariom.attendancetracker.data.local.Subject
 import com.hariom.attendancetracker.data.local.WeeklySchedule
 import com.hariom.attendancetracker.data.repository.AttendanceRepository
 import com.hariom.attendancetracker.domain.AttendanceCalculator
+import com.hariom.attendancetracker.notifications.DebugClassAlarmResult
+import com.hariom.attendancetracker.notifications.TimetableAlarmScheduler
 import java.time.LocalDate
 import java.time.format.TextStyle
 import java.util.Locale
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -272,6 +275,31 @@ class AttendanceViewModel(
         viewModelScope.launch {
             repository.deleteLog(log)
         }
+    }
+
+    /**
+     * Ensures a dummy subject exists and schedules a one-shot class-end alarm [delaySeconds]
+     * from now for end-to-end notification, Today's Classes, and widget verification.
+     */
+    suspend fun scheduleDebugDummyClass(
+        alarmScheduler: TimetableAlarmScheduler,
+        delaySeconds: Long = 10L
+    ): DebugClassAlarmResult {
+        val existingSubject = repository.observeAllSubjects()
+            .first()
+            .firstOrNull { it.name.equals(DEBUG_DUMMY_SUBJECT_NAME, ignoreCase = true) }
+        val subjectId = existingSubject?.id ?: repository.addSubject(
+            name = DEBUG_DUMMY_SUBJECT_NAME,
+            targetPercentage = 75.0f
+        )
+        return alarmScheduler.scheduleDummyClassEndingIn(
+            subjectId = subjectId,
+            delaySeconds = delaySeconds
+        )
+    }
+
+    companion object {
+        const val DEBUG_DUMMY_SUBJECT_NAME = "Debug Dummy Class"
     }
 
     class Factory(

@@ -7,11 +7,15 @@ import com.hariom.attendancetracker.data.local.WeeklySchedule
 import com.hariom.attendancetracker.data.repository.AttendanceRepository
 import com.hariom.attendancetracker.data.repository.ImportSaveResult
 import com.hariom.attendancetracker.data.repository.ImportedTimetableEntry
+import com.hariom.attendancetracker.notifications.AlarmSyncResult
+import com.hariom.attendancetracker.notifications.DebugClassAlarmResult
+import com.hariom.attendancetracker.notifications.TimetableAlarmScheduler
 import java.time.LocalDate
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -165,6 +169,50 @@ class AttendanceViewModelTest {
         assertEquals(0f, state.subjects.first { it.subject.id == compilersId }.attendancePercentage, 0.001f)
 
         collectJob.cancel()
+    }
+
+    @Test
+    fun scheduleDebugDummyClass_createsSubjectOnceAndSchedules10sAlarm() = runTest(testDispatcher) {
+        val repository = FakeAttendanceRepository()
+        val viewModel = AttendanceViewModel(
+            repository = repository,
+            todayProvider = { LocalDate.of(2026, 12, 17) }
+        )
+        val scheduledCalls = mutableListOf<Pair<Long, Long>>()
+        val fakeScheduler = object : TimetableAlarmScheduler {
+            override suspend fun syncAllClassAlarms(): AlarmSyncResult =
+                AlarmSyncResult(scheduledCount = 0, missingExactAlarmPermission = false)
+
+            override suspend fun scheduleNextOccurrenceForSchedule(scheduleId: Long): Boolean = true
+
+            override suspend fun scheduleDummyClassEndingIn(
+                subjectId: Long,
+                delaySeconds: Long
+            ): DebugClassAlarmResult {
+                scheduledCalls += subjectId to delaySeconds
+                return DebugClassAlarmResult(
+                    scheduled = true,
+                    usedExactAlarm = true,
+                    triggerAtMillis = 10_000L,
+                    endTimeLabel = "04:30:10"
+                )
+            }
+        }
+
+        val firstResult = viewModel.scheduleDebugDummyClass(fakeScheduler)
+        val secondResult = viewModel.scheduleDebugDummyClass(fakeScheduler)
+
+        assertTrue(firstResult.scheduled)
+        assertTrue(secondResult.scheduled)
+        val allSubjects = repository.observeAllSubjects().first()
+        val dummySubjects = allSubjects.filter {
+            it.name == AttendanceViewModel.DEBUG_DUMMY_SUBJECT_NAME
+        }
+        assertEquals(1, dummySubjects.size)
+        assertEquals(
+            listOf(dummySubjects.single().id to 10L, dummySubjects.single().id to 10L),
+            scheduledCalls
+        )
     }
 
     private class FakeAttendanceRepository : AttendanceRepository {

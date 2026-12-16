@@ -9,6 +9,7 @@ import android.os.Build
 import com.hariom.attendancetracker.data.local.WeeklySchedule
 import com.hariom.attendancetracker.data.local.WeeklyScheduleDao
 import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
 
 /**
  * Outcome of synchronizing Room [WeeklySchedule] slots with [AlarmManager].
@@ -19,11 +20,25 @@ data class AlarmSyncResult(
 )
 
 /**
+ * Outcome of scheduling a one-off debug dummy class reminder.
+ */
+data class DebugClassAlarmResult(
+    val scheduled: Boolean,
+    val usedExactAlarm: Boolean,
+    val triggerAtMillis: Long,
+    val endTimeLabel: String
+)
+
+/**
  * Abstraction for scheduling exact class-end reminders when Room schedules change.
  */
 interface TimetableAlarmScheduler {
     suspend fun syncAllClassAlarms(): AlarmSyncResult
     suspend fun scheduleNextOccurrenceForSchedule(scheduleId: Long): Boolean
+    suspend fun scheduleDummyClassEndingIn(
+        subjectId: Long,
+        delaySeconds: Long = 10L
+    ): DebugClassAlarmResult
 }
 
 /**
@@ -91,6 +106,74 @@ class ClassAlarmScheduler(
         if (!canUseExactAlarms(manager)) return false
         val schedule = weeklyScheduleDao.getScheduleById(scheduleId) ?: return false
         return scheduleInternal(manager, schedule, nowProvider())
+    }
+
+    override suspend fun scheduleDummyClassEndingIn(
+        subjectId: Long,
+        delaySeconds: Long
+    ): DebugClassAlarmResult {
+        val safeDelaySeconds = delaySeconds.coerceAtLeast(1L)
+        val now = nowProvider()
+        val endDateTime = now.plusSeconds(safeDelaySeconds)
+        val startDateTime = endDateTime.minusMinutes(50)
+        val classDate = endDateTime.toLocalDate().toString()
+        val startTime = startDateTime.format(DEBUG_TIME_FORMATTER)
+        val endTime = endDateTime.format(DEBUG_TIME_FORMATTER)
+        val triggerAtMillis = endDateTime.toInstant().toEpochMilli()
+
+        val manager = alarmManager ?: return DebugClassAlarmResult(
+            scheduled = false,
+            usedExactAlarm = false,
+            triggerAtMillis = triggerAtMillis,
+            endTimeLabel = endTime
+        )
+
+        val requestCode = ((triggerAtMillis and 0x3FFFFFFFL) or 0x40000000L).toInt()
+        val intent = Intent(context, ClassEndAlarmReceiver::class.java).apply {
+            action = ClassEndAlarmReceiver.ACTION_CLASS_ENDED
+            data = Uri.parse("attendance://alarm/debug/$triggerAtMillis")
+            putExtra(ClassEndAlarmReceiver.EXTRA_SCHEDULE_ID, -1L)
+            putExtra(ClassEndAlarmReceiver.EXTRA_SUBJECT_ID, subjectId)
+            putExtra(ClassEndAlarmReceiver.EXTRA_CLASS_DATE, classDate)
+            putExtra(ClassEndAlarmReceiver.EXTRA_START_TIME, startTime)
+            putExtra(ClassEndAlarmReceiver.EXTRA_END_TIME, endTime)
+        }
+        val pendingIntent = PendingIntent.getBroadcast(
+            context,
+            requestCode,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val exactAllowed = canUseExactAlarms(manager)
+        return try {
+            if (exactAllowed) {
+                manager.setExactAndAllowWhileIdle(
+                    AlarmManager.RTC_WAKEUP,
+                    triggerAtMillis,
+                    pendingIntent
+                )
+            } else {
+                manager.setAndAllowWhileIdle(
+                    AlarmManager.RTC_WAKEUP,
+                    triggerAtMillis,
+                    pendingIntent
+                )
+            }
+            DebugClassAlarmResult(
+                scheduled = true,
+                usedExactAlarm = exactAllowed,
+                triggerAtMillis = triggerAtMillis,
+                endTimeLabel = endTime
+            )
+        } catch (_: SecurityException) {
+            DebugClassAlarmResult(
+                scheduled = false,
+                usedExactAlarm = false,
+                triggerAtMillis = triggerAtMillis,
+                endTimeLabel = endTime
+            )
+        }
     }
 
     private fun scheduleInternal(
@@ -171,5 +254,6 @@ class ClassAlarmScheduler(
     companion object {
         private const val PREFS_NAME = "class_alarm_scheduler_prefs"
         private const val KEY_SCHEDULED_IDS = "scheduled_schedule_ids"
+        private val DEBUG_TIME_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm:ss")
     }
 }

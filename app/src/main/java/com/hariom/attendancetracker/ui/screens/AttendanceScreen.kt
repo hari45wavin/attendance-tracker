@@ -28,6 +28,7 @@ import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
@@ -100,6 +101,7 @@ fun AttendanceScreen(
     modifier: Modifier = Modifier
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val importUiState by importViewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val coroutineScope = rememberCoroutineScope()
@@ -107,6 +109,9 @@ fun AttendanceScreen(
     var selectedTab by remember { mutableStateOf(AttendanceTab.DASHBOARD) }
     var showAddSubjectDialog by remember { mutableStateOf(false) }
     var showAddScheduleDialog by remember { mutableStateOf(false) }
+    var showSettingsDialog by remember { mutableStateOf(false) }
+    var debugModeUnlocked by remember { mutableStateOf(false) }
+    var debugStatusMessage by remember { mutableStateOf<String?>(null) }
 
     var hasNotificationPermission by remember {
         mutableStateOf(AlarmPermissionHelper.hasNotificationPermission(context))
@@ -175,7 +180,15 @@ fun AttendanceScreen(
         modifier = modifier.fillMaxSize(),
         topBar = {
             TopAppBar(
-                title = { Text("Attendance Tracker") }
+                title = { Text("Attendance Tracker") },
+                actions = {
+                    IconButton(onClick = { showSettingsDialog = true }) {
+                        Icon(
+                            imageVector = Icons.Default.Settings,
+                            contentDescription = "App Settings"
+                        )
+                    }
+                }
             )
         },
         bottomBar = {
@@ -287,6 +300,58 @@ fun AttendanceScreen(
                     endTime = endTime
                 )
                 showAddScheduleDialog = false
+            }
+        )
+    }
+
+    if (showSettingsDialog) {
+        SettingsDialog(
+            importUiState = importUiState,
+            hasNotificationPermission = hasNotificationPermission,
+            canScheduleExactAlarms = canScheduleExactAlarms,
+            debugModeUnlocked = debugModeUnlocked,
+            debugStatusMessage = debugStatusMessage,
+            onUnlockDebugMode = { debugModeUnlocked = true },
+            onHideDebugMode = {
+                debugModeUnlocked = false
+                debugStatusMessage = null
+            },
+            onTriggerDebugDummyClass = {
+                val scheduler = alarmScheduler
+                if (scheduler == null) {
+                    debugStatusMessage = "Alarm scheduler is unavailable in this preview."
+                } else {
+                    coroutineScope.launch {
+                        val result = viewModel.scheduleDebugDummyClass(
+                            alarmScheduler = scheduler,
+                            delaySeconds = 10L
+                        )
+                        debugStatusMessage = buildString {
+                            if (result.scheduled) {
+                                append("Scheduled '${AttendanceViewModel.DEBUG_DUMMY_SUBJECT_NAME}' ending at ${result.endTimeLabel} (10s from now).")
+                                if (!result.usedExactAlarm) {
+                                    append(" Exact alarm permission is off; using standard alarm fallback.")
+                                }
+                                if (!hasNotificationPermission) {
+                                    append(" Allow Notifications above to see the tray alert.")
+                                }
+                            } else {
+                                append("Failed to schedule dummy class alarm.")
+                            }
+                        }
+                    }
+                }
+            },
+            onRequestNotificationPermission = requestNotificationPermission,
+            onRequestExactAlarmPermission = requestExactAlarmPermission,
+            onSaveApiKeys = { rawKeys, label ->
+                importViewModel.savePastedApiKeys(rawInput = rawKeys, customLabel = label)
+            },
+            onSelectSavedKey = importViewModel::selectActiveApiKey,
+            onDeleteSavedKey = importViewModel::deleteSavedApiKey,
+            onDismiss = {
+                importViewModel.clearKeyFeedback()
+                showSettingsDialog = false
             }
         )
     }

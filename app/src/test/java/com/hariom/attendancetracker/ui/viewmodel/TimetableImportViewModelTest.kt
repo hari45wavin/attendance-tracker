@@ -2,6 +2,7 @@ package com.hariom.attendancetracker.ui.viewmodel
 
 import com.hariom.attendancetracker.data.local.AttendanceLog
 import com.hariom.attendancetracker.data.local.AttendanceStatus
+import com.hariom.attendancetracker.data.local.InMemoryApiKeyStore
 import com.hariom.attendancetracker.data.local.Subject
 import com.hariom.attendancetracker.data.local.WeeklySchedule
 import com.hariom.attendancetracker.data.remote.ExtractedClassSlot
@@ -10,6 +11,7 @@ import com.hariom.attendancetracker.data.remote.TimetableScannerService
 import com.hariom.attendancetracker.data.repository.AttendanceRepository
 import com.hariom.attendancetracker.data.repository.ImportSaveResult
 import com.hariom.attendancetracker.data.repository.ImportedTimetableEntry
+import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -128,6 +130,90 @@ class TimetableImportViewModelTest {
 
         assertEquals(0, recordingRepo.savedBatches.size)
         assertNotNull(viewModel.uiState.value.errorMessage)
+    }
+
+    @Test
+    fun multipleApiKeys_persistAcrossLaunchesAndFallbackOnFailure() = runTest(testDispatcher) {
+        val attemptedKeys = mutableListOf<String>()
+        val fakeScanner = object : TimetableScannerService {
+            override suspend fun extractTimetable(
+                file: TimetableFilePayload,
+                apiKey: String
+            ): List<ExtractedClassSlot> {
+                attemptedKeys += apiKey
+                if (apiKey == "key-one") {
+                    throw IOException("HTTP 429 quota exceeded")
+                }
+                return listOf(ExtractedClassSlot("Maths", 1, "09:00", "10:00"))
+            }
+        }
+        val sharedStore = InMemoryApiKeyStore()
+        val recordingRepo = RecordingAttendanceRepository()
+
+        val firstSessionVm = TimetableImportViewModel(
+            scannerService = fakeScanner,
+            repository = recordingRepo,
+            initialApiKey = "",
+            apiKeyStore = sharedStore
+        )
+        assertTrue(firstSessionVm.savePastedApiKeys("key-one, key-two\nkey-three"))
+        assertEquals(3, firstSessionVm.uiState.value.savedKeys.size)
+
+        // Simulate reopening the app with a brand-new ViewModel reading the same store
+        val reopenedVm = TimetableImportViewModel(
+            scannerService = fakeScanner,
+            repository = recordingRepo,
+            initialApiKey = "",
+            apiKeyStore = sharedStore
+        )
+        assertEquals(3, reopenedVm.uiState.value.savedKeys.size)
+        assertEquals("key-one", reopenedVm.uiState.value.activeSavedKey?.key)
+
+        reopenedVm.onFileSelected(
+            TimetableFilePayload("tt.png", "image/png", byteArrayOf(1, 2, 3))
+        )
+        assertTrue(reopenedVm.uiState.value.canExtract)
+        reopenedVm.extractTimetable()
+        advanceUntilIdle()
+
+        assertEquals(listOf("key-one", "key-two"), attemptedKeys)
+        assertEquals(1, reopenedVm.uiState.value.draftSlots.size)
+        assertEquals("key-two", reopenedVm.uiState.value.activeSavedKey?.key)
+
+        // Deleting key-two falls back cleanly to another remaining key
+        val keyTwoId = reopenedVm.uiState.value.savedKeys.first { it.key == "key-two" }.id
+        reopenedVm.deleteSavedApiKey(keyTwoId)
+        assertEquals(2, reopenedVm.uiState.value.savedKeys.size)
+    }
+
+    @Test
+    fun extractTimetable_autoSavesSinglePastedKeyForFutureTasks() = runTest(testDispatcher) {
+        val fakeScanner = object : TimetableScannerService {
+            override suspend fun extractTimetable(
+                file: TimetableFilePayload,
+                apiKey: String
+            ): List<ExtractedClassSlot> = listOf(
+                ExtractedClassSlot("Chemistry", 3, "11:00", "12:00")
+            )
+        }
+        val sharedStore = InMemoryApiKeyStore()
+        val recordingRepo = RecordingAttendanceRepository()
+
+        val firstVm = TimetableImportViewModel(
+            scannerService = fakeScanner,
+            repository = recordingRepo,
+            initialApiKey = "",
+            apiKeyStore = sharedStore
+        )
+        firstVm.onFileSelected(
+            TimetableFilePayload("tt.png", "image/png", byteArrayOf(1, 2, 3))
+        )
+        firstVm.onApiKeyChanged("pasted-once-key")
+        firstVm.extractTimetable()
+        advanceUntilIdle()
+
+        assertEquals(1, sharedStore.load().keys.size)
+        assertEquals("pasted-once-key", sharedStore.load().activeKey?.key)
     }
 
     private class RecordingAttendanceRepository : AttendanceRepository {
