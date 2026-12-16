@@ -7,6 +7,24 @@ import com.hariom.attendancetracker.data.local.WeeklySchedule
 import kotlinx.coroutines.flow.Flow
 
 /**
+ * Verified timetable entry ready to be persisted into local subjects and weekly schedule tables.
+ */
+data class ImportedTimetableEntry(
+    val subjectName: String,
+    val dayOfWeek: Int,
+    val startTime: String,
+    val endTime: String
+)
+
+/**
+ * Summary of subjects and weekly slots created during a confirmed timetable import.
+ */
+data class ImportSaveResult(
+    val subjectsCreated: Int,
+    val schedulesSaved: Int
+)
+
+/**
  * Abstraction over local persistence for subjects, attendance logs, and weekly schedules.
  */
 interface AttendanceRepository {
@@ -39,4 +57,6 @@ interface AttendanceRepository {
 
     suspend fun updateLogStatus(logId: Long, newStatus: AttendanceStatus)
     suspend fun deleteLog(log: AttendanceLog)
+
+    suspend fun saveImportedTimetable(entries: List<ImportedTimetableEntry>): ImportSaveResult
 }

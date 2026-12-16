@@ -8,10 +8,21 @@ import androidx.activity.viewModels
 import com.hariom.attendancetracker.ui.screens.AttendanceScreen
 import com.hariom.attendancetracker.ui.theme.AttendanceTrackerTheme
 import com.hariom.attendancetracker.ui.viewmodel.AttendanceViewModel
+import com.hariom.attendancetracker.ui.viewmodel.TimetableImportViewModel
 
 class MainActivity : ComponentActivity() {
+    private val app: AttendanceApplication
+        get() = application as AttendanceApplication
+
     private val viewModel: AttendanceViewModel by viewModels {
-        AttendanceViewModel.Factory((application as AttendanceApplication).repository)
+        AttendanceViewModel.Factory(app.repository)
+    }
+
+    private val importViewModel: TimetableImportViewModel by viewModels {
+        TimetableImportViewModel.Factory(
+            scannerService = app.timetableScannerService,
+            repository = app.repository
+        )
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -19,7 +30,10 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             AttendanceTrackerTheme {
-                AttendanceScreen(viewModel = viewModel)
+                AttendanceScreen(
+                    viewModel = viewModel,
+                    importViewModel = importViewModel
+                )
             }
         }
     }

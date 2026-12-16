@@ -2,6 +2,8 @@ package com.hariom.attendancetracker
 
 import android.app.Application
 import com.hariom.attendancetracker.data.local.AttendanceDatabase
+import com.hariom.attendancetracker.data.remote.GeminiTimetableScannerService
+import com.hariom.attendancetracker.data.remote.TimetableScannerService
 import com.hariom.attendancetracker.data.repository.AttendanceRepository
 import com.hariom.attendancetracker.data.repository.RoomAttendanceRepository
 
@@ -15,5 +17,9 @@ class AttendanceApplication : Application() {
 
     val repository: AttendanceRepository by lazy {
         RoomAttendanceRepository(database)
+    }
+
+    val timetableScannerService: TimetableScannerService by lazy {
+        GeminiTimetableScannerService()
     }
 }

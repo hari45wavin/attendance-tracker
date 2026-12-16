@@ -131,6 +131,45 @@ class RoomAttendanceRepository(
         }
     }
 
+    override suspend fun saveImportedTimetable(
+        entries: List<ImportedTimetableEntry>
+    ): ImportSaveResult = database.withTransaction {
+        val subjectIdByNormalizedName = subjectDao.getAllSubjects()
+            .associate { it.name.trim().lowercase() to it.id }
+            .toMutableMap()
+
+        var subjectsCreated = 0
+        var schedulesSaved = 0
+
+        for (entry in entries) {
+            val cleanName = entry.subjectName.trim()
+            if (cleanName.isEmpty()) continue
+
+            val key = cleanName.lowercase()
+            val subjectId = subjectIdByNormalizedName[key] ?: run {
+                val createdId = subjectDao.insertSubject(Subject(name = cleanName))
+                subjectIdByNormalizedName[key] = createdId
+                subjectsCreated++
+                createdId
+            }
+
+            weeklyScheduleDao.insertSchedule(
+                WeeklySchedule(
+                    dayOfWeek = entry.dayOfWeek.coerceIn(1, 7),
+                    subjectId = subjectId,
+                    startTime = entry.startTime.trim(),
+                    endTime = entry.endTime.trim()
+                )
+            )
+            schedulesSaved++
+        }
+
+        ImportSaveResult(
+            subjectsCreated = subjectsCreated,
+            schedulesSaved = schedulesSaved
+        )
+    }
+
     private data class CountDelta(
         val total: Int,
         val attended: Int,

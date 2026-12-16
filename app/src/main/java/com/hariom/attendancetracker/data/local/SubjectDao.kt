@@ -16,6 +16,9 @@ interface SubjectDao {
     @Query("SELECT * FROM subjects ORDER BY name ASC")
     fun observeAllSubjects(): Flow<List<Subject>>
 
+    @Query("SELECT * FROM subjects ORDER BY name ASC")
+    suspend fun getAllSubjects(): List<Subject>
+
     @Query("SELECT * FROM subjects WHERE id = :subjectId")
     fun observeSubjectById(subjectId: Long): Flow<Subject?>
 

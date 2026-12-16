@@ -5,6 +5,8 @@ import com.hariom.attendancetracker.data.local.AttendanceStatus
 import com.hariom.attendancetracker.data.local.Subject
 import com.hariom.attendancetracker.data.local.WeeklySchedule
 import com.hariom.attendancetracker.data.repository.AttendanceRepository
+import com.hariom.attendancetracker.data.repository.ImportSaveResult
+import com.hariom.attendancetracker.data.repository.ImportedTimetableEntry
 import java.time.LocalDate
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -197,6 +199,25 @@ class AttendanceViewModelTest {
             val existing = logs.value.firstOrNull { it.id == log.id } ?: return
             logs.value = logs.value.filterNot { it.id == log.id }
             applyDelta(existing.subjectId, deltaFor(existing.status), sign = -1)
+        }
+
+        override suspend fun saveImportedTimetable(
+            entries: List<ImportedTimetableEntry>
+        ): ImportSaveResult {
+            var createdSubjects = 0
+            var savedSlots = 0
+            for (entry in entries) {
+                val existing = subjects.value.firstOrNull {
+                    it.name.equals(entry.subjectName.trim(), ignoreCase = true)
+                }
+                val subjectId = existing?.id ?: run {
+                    createdSubjects++
+                    addSubject(entry.subjectName.trim(), 75f)
+                }
+                addSchedule(entry.dayOfWeek, subjectId, entry.startTime, entry.endTime)
+                savedSlots++
+            }
+            return ImportSaveResult(createdSubjects, savedSlots)
         }
 
         private fun deltaFor(status: AttendanceStatus): Triple<Int, Int, Int> = when (status) {

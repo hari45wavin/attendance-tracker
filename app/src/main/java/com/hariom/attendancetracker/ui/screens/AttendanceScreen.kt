@@ -21,6 +21,7 @@ import androidx.compose.material.icons.filled.Book
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -60,6 +61,7 @@ import com.hariom.attendancetracker.ui.viewmodel.AttendanceLogUiModel
 import com.hariom.attendancetracker.ui.viewmodel.AttendanceUiState
 import com.hariom.attendancetracker.ui.viewmodel.AttendanceViewModel
 import com.hariom.attendancetracker.ui.viewmodel.SubjectAttendanceUiModel
+import com.hariom.attendancetracker.ui.viewmodel.TimetableImportViewModel
 import com.hariom.attendancetracker.ui.viewmodel.WeeklyScheduleUiModel
 import java.time.DayOfWeek
 import java.time.format.TextStyle
@@ -68,13 +70,15 @@ import java.util.Locale
 private enum class AttendanceTab(val label: String) {
     SUBJECTS("Subjects"),
     SCHEDULE("Schedule"),
-    LOGS("Logs")
+    LOGS("Logs"),
+    IMPORT("Import")
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AttendanceScreen(
     viewModel: AttendanceViewModel,
+    importViewModel: TimetableImportViewModel,
     modifier: Modifier = Modifier
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -109,6 +113,12 @@ fun AttendanceScreen(
                     icon = { Icon(Icons.Default.History, contentDescription = null) },
                     label = { Text(AttendanceTab.LOGS.label) }
                 )
+                NavigationBarItem(
+                    selected = selectedTab == AttendanceTab.IMPORT,
+                    onClick = { selectedTab = AttendanceTab.IMPORT },
+                    icon = { Icon(Icons.Default.UploadFile, contentDescription = null) },
+                    label = { Text(AttendanceTab.IMPORT.label) }
+                )
             }
         },
         floatingActionButton = {
@@ -125,7 +135,7 @@ fun AttendanceScreen(
                         }
                     }
                 }
-                AttendanceTab.LOGS -> Unit
+                AttendanceTab.LOGS, AttendanceTab.IMPORT -> Unit
             }
         }
     ) { innerPadding ->
@@ -156,6 +166,10 @@ fun AttendanceScreen(
                         viewModel.updateLogStatus(logId, status)
                     },
                     onDeleteLog = { viewModel.deleteLog(it.log) }
+                )
+                AttendanceTab.IMPORT -> TimetableImportScreen(
+                    viewModel = importViewModel,
+                    onNavigateToSchedule = { selectedTab = AttendanceTab.SCHEDULE }
                 )
             }
         }
