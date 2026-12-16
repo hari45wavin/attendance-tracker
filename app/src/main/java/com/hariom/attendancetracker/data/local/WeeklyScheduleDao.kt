@@ -16,6 +16,12 @@ interface WeeklyScheduleDao {
     @Query("SELECT * FROM weekly_schedule ORDER BY dayOfWeek ASC, startTime ASC")
     fun observeAllSchedules(): Flow<List<WeeklySchedule>>
 
+    @Query("SELECT * FROM weekly_schedule ORDER BY dayOfWeek ASC, startTime ASC")
+    suspend fun getAllSchedules(): List<WeeklySchedule>
+
+    @Query("SELECT * FROM weekly_schedule WHERE id = :scheduleId")
+    suspend fun getScheduleById(scheduleId: Long): WeeklySchedule?
+
     @Query("SELECT * FROM weekly_schedule WHERE dayOfWeek = :dayOfWeek ORDER BY startTime ASC")
     fun observeSchedulesForDay(dayOfWeek: Int): Flow<List<WeeklySchedule>>
 

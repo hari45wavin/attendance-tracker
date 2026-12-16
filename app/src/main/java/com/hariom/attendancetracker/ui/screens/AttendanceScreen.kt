@@ -1,5 +1,12 @@
 package com.hariom.attendancetracker.ui.screens
 
+import android.Manifest
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -44,18 +51,28 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.core.app.ActivityCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.hariom.attendancetracker.data.local.AttendanceStatus
+import com.hariom.attendancetracker.notifications.AlarmPermissionHelper
+import com.hariom.attendancetracker.notifications.TimetableAlarmScheduler
 import com.hariom.attendancetracker.ui.viewmodel.AttendanceLogUiModel
 import com.hariom.attendancetracker.ui.viewmodel.AttendanceUiState
 import com.hariom.attendancetracker.ui.viewmodel.AttendanceViewModel
@@ -65,6 +82,7 @@ import com.hariom.attendancetracker.ui.viewmodel.WeeklyScheduleUiModel
 import java.time.DayOfWeek
 import java.time.format.TextStyle
 import java.util.Locale
+import kotlinx.coroutines.launch
 
 private enum class AttendanceTab(val label: String) {
     DASHBOARD("Dashboard"),
@@ -78,12 +96,80 @@ private enum class AttendanceTab(val label: String) {
 fun AttendanceScreen(
     viewModel: AttendanceViewModel,
     importViewModel: TimetableImportViewModel,
+    alarmScheduler: TimetableAlarmScheduler? = null,
     modifier: Modifier = Modifier
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val coroutineScope = rememberCoroutineScope()
+
     var selectedTab by remember { mutableStateOf(AttendanceTab.DASHBOARD) }
     var showAddSubjectDialog by remember { mutableStateOf(false) }
     var showAddScheduleDialog by remember { mutableStateOf(false) }
+
+    var hasNotificationPermission by remember {
+        mutableStateOf(AlarmPermissionHelper.hasNotificationPermission(context))
+    }
+    var canScheduleExactAlarms by remember {
+        mutableStateOf(AlarmPermissionHelper.canScheduleExactAlarms(context))
+    }
+    var hasPromptedNotificationPermission by remember { mutableStateOf(false) }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasPromptedNotificationPermission = true
+        hasNotificationPermission = granted || AlarmPermissionHelper.hasNotificationPermission(context)
+    }
+
+    DisposableEffect(lifecycleOwner, alarmScheduler) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                hasNotificationPermission = AlarmPermissionHelper.hasNotificationPermission(context)
+                val exactAllowed = AlarmPermissionHelper.canScheduleExactAlarms(context)
+                canScheduleExactAlarms = exactAllowed
+                if (exactAllowed && alarmScheduler != null) {
+                    coroutineScope.launch {
+                        alarmScheduler.syncAllClassAlarms()
+                    }
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
+    LaunchedEffect(canScheduleExactAlarms, alarmScheduler) {
+        if (canScheduleExactAlarms && alarmScheduler != null) {
+            alarmScheduler.syncAllClassAlarms()
+        }
+    }
+
+    val requestNotificationPermission = {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val activity = context.findActivity()
+            val shouldOpenSettings = hasPromptedNotificationPermission &&
+                activity != null &&
+                !ActivityCompat.shouldShowRequestPermissionRationale(
+                    activity,
+                    Manifest.permission.POST_NOTIFICATIONS
+                )
+            if (shouldOpenSettings) {
+                context.startActivity(AlarmPermissionHelper.createAppNotificationSettingsIntent(context))
+            } else {
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        } else {
+            hasNotificationPermission = true
+        }
+    }
+
+    val requestExactAlarmPermission = {
+        context.startActivity(AlarmPermissionHelper.createExactAlarmSettingsIntent(context))
+    }
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -142,6 +228,10 @@ fun AttendanceScreen(
             when (selectedTab) {
                 AttendanceTab.DASHBOARD -> DashboardScreen(
                     uiState = uiState,
+                    hasNotificationPermission = hasNotificationPermission,
+                    canScheduleExactAlarms = canScheduleExactAlarms,
+                    onRequestNotificationPermission = requestNotificationPermission,
+                    onRequestExactAlarmPermission = requestExactAlarmPermission,
                     onMarkTodayClass = viewModel::markTodayClass,
                     onUpdateLogStatus = viewModel::updateLogStatus,
                     onDeleteLog = { viewModel.deleteLog(it.log) },
@@ -538,4 +628,10 @@ private fun AddScheduleDialog(
             }
         }
     )
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
 }

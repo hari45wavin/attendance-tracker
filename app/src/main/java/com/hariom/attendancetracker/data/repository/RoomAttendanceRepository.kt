@@ -6,6 +6,7 @@ import com.hariom.attendancetracker.data.local.AttendanceLog
 import com.hariom.attendancetracker.data.local.AttendanceStatus
 import com.hariom.attendancetracker.data.local.Subject
 import com.hariom.attendancetracker.data.local.WeeklySchedule
+import com.hariom.attendancetracker.notifications.TimetableAlarmScheduler
 import kotlinx.coroutines.flow.Flow
 
 /**
@@ -13,7 +14,8 @@ import kotlinx.coroutines.flow.Flow
  * with [AttendanceLog] mutations inside database transactions.
  */
 class RoomAttendanceRepository(
-    private val database: AttendanceDatabase
+    private val database: AttendanceDatabase,
+    private val alarmScheduler: TimetableAlarmScheduler? = null
 ) : AttendanceRepository {
 
     private val subjectDao = database.subjectDao()
@@ -49,6 +51,7 @@ class RoomAttendanceRepository(
 
     override suspend fun deleteSubject(subject: Subject) {
         subjectDao.deleteSubject(subject)
+        alarmScheduler?.syncAllClassAlarms()
     }
 
     override suspend fun addSchedule(
@@ -56,17 +59,22 @@ class RoomAttendanceRepository(
         subjectId: Long,
         startTime: String,
         endTime: String
-    ): Long = weeklyScheduleDao.insertSchedule(
-        WeeklySchedule(
-            dayOfWeek = dayOfWeek,
-            subjectId = subjectId,
-            startTime = startTime.trim(),
-            endTime = endTime.trim()
+    ): Long {
+        val id = weeklyScheduleDao.insertSchedule(
+            WeeklySchedule(
+                dayOfWeek = dayOfWeek,
+                subjectId = subjectId,
+                startTime = startTime.trim(),
+                endTime = endTime.trim()
+            )
         )
-    )
+        alarmScheduler?.syncAllClassAlarms()
+        return id
+    }
 
     override suspend fun deleteSchedule(schedule: WeeklySchedule) {
         weeklyScheduleDao.deleteSchedule(schedule)
+        alarmScheduler?.syncAllClassAlarms()
     }
 
     override suspend fun recordAttendance(
@@ -180,41 +188,45 @@ class RoomAttendanceRepository(
 
     override suspend fun saveImportedTimetable(
         entries: List<ImportedTimetableEntry>
-    ): ImportSaveResult = database.withTransaction {
-        val subjectIdByNormalizedName = subjectDao.getAllSubjects()
-            .associate { it.name.trim().lowercase() to it.id }
-            .toMutableMap()
+    ): ImportSaveResult {
+        val result = database.withTransaction {
+            val subjectIdByNormalizedName = subjectDao.getAllSubjects()
+                .associate { it.name.trim().lowercase() to it.id }
+                .toMutableMap()
 
-        var subjectsCreated = 0
-        var schedulesSaved = 0
+            var subjectsCreated = 0
+            var schedulesSaved = 0
 
-        for (entry in entries) {
-            val cleanName = entry.subjectName.trim()
-            if (cleanName.isEmpty()) continue
+            for (entry in entries) {
+                val cleanName = entry.subjectName.trim()
+                if (cleanName.isEmpty()) continue
 
-            val key = cleanName.lowercase()
-            val subjectId = subjectIdByNormalizedName[key] ?: run {
-                val createdId = subjectDao.insertSubject(Subject(name = cleanName))
-                subjectIdByNormalizedName[key] = createdId
-                subjectsCreated++
-                createdId
+                val key = cleanName.lowercase()
+                val subjectId = subjectIdByNormalizedName[key] ?: run {
+                    val createdId = subjectDao.insertSubject(Subject(name = cleanName))
+                    subjectIdByNormalizedName[key] = createdId
+                    subjectsCreated++
+                    createdId
+                }
+
+                weeklyScheduleDao.insertSchedule(
+                    WeeklySchedule(
+                        dayOfWeek = entry.dayOfWeek.coerceIn(1, 7),
+                        subjectId = subjectId,
+                        startTime = entry.startTime.trim(),
+                        endTime = entry.endTime.trim()
+                    )
+                )
+                schedulesSaved++
             }
 
-            weeklyScheduleDao.insertSchedule(
-                WeeklySchedule(
-                    dayOfWeek = entry.dayOfWeek.coerceIn(1, 7),
-                    subjectId = subjectId,
-                    startTime = entry.startTime.trim(),
-                    endTime = entry.endTime.trim()
-                )
+            ImportSaveResult(
+                subjectsCreated = subjectsCreated,
+                schedulesSaved = schedulesSaved
             )
-            schedulesSaved++
         }
-
-        ImportSaveResult(
-            subjectsCreated = subjectsCreated,
-            schedulesSaved = schedulesSaved
-        )
+        alarmScheduler?.syncAllClassAlarms()
+        return result
     }
 
     private data class CountDelta(

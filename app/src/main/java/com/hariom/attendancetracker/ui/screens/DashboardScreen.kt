@@ -15,11 +15,13 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Alarm
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -55,6 +57,10 @@ import java.util.Locale
 @Composable
 fun DashboardScreen(
     uiState: AttendanceUiState,
+    hasNotificationPermission: Boolean,
+    canScheduleExactAlarms: Boolean,
+    onRequestNotificationPermission: () -> Unit,
+    onRequestExactAlarmPermission: () -> Unit,
     onMarkTodayClass: (TodayClassUiModel, AttendanceStatus) -> Unit,
     onUpdateLogStatus: (Long, AttendanceStatus) -> Unit,
     onDeleteLog: (AttendanceLogUiModel) -> Unit,
@@ -63,6 +69,7 @@ fun DashboardScreen(
     modifier: Modifier = Modifier
 ) {
     var editingLog by remember { mutableStateOf<AttendanceLogUiModel?>(null) }
+    var permissionBannerDismissed by remember { mutableStateOf(false) }
     val logsBySubjectId = remember(uiState.logs) {
         uiState.logs.groupBy { it.log.subjectId }
     }
@@ -74,6 +81,18 @@ fun DashboardScreen(
     ) {
         item {
             DashboardOverallCard(uiState = uiState)
+        }
+
+        if ((!hasNotificationPermission || !canScheduleExactAlarms) && !permissionBannerDismissed) {
+            item {
+                ReminderPermissionsCard(
+                    hasNotificationPermission = hasNotificationPermission,
+                    canScheduleExactAlarms = canScheduleExactAlarms,
+                    onAllowNotifications = onRequestNotificationPermission,
+                    onEnableExactAlarms = onRequestExactAlarmPermission,
+                    onDismiss = { permissionBannerDismissed = true }
+                )
+            }
         }
 
         // 1. Today's Classes Queue
@@ -273,6 +292,84 @@ private fun DashboardOverallCard(uiState: AttendanceUiState) {
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onPrimaryContainer
             )
+        }
+    }
+}
+
+@Composable
+private fun ReminderPermissionsCard(
+    hasNotificationPermission: Boolean,
+    canScheduleExactAlarms: Boolean,
+    onAllowNotifications: () -> Unit,
+    onEnableExactAlarms: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    Card(
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.secondaryContainer
+        ),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.padding(16.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.NotificationsActive,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSecondaryContainer
+                )
+                Text(
+                    text = "Enable End-of-Class Alerts",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer
+                )
+            }
+            Text(
+                text = "Allow notifications and exact alarms so you receive a Yes / No / Cancelled prompt right when each class ends.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSecondaryContainer
+            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                if (!hasNotificationPermission) {
+                    Button(
+                        onClick = onAllowNotifications,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Allow Notifications")
+                    }
+                }
+                if (!canScheduleExactAlarms) {
+                    Button(
+                        onClick = onEnableExactAlarms,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Alarm,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Exact Alarms")
+                    }
+                }
+            }
+            Row(
+                horizontalArrangement = Arrangement.End,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                TextButton(onClick = onDismiss) {
+                    Text("Not now")
+                }
+            }
         }
     }
 }

@@ -32,7 +32,8 @@ class MainActivity : ComponentActivity() {
             AttendanceTrackerTheme {
                 AttendanceScreen(
                     viewModel = viewModel,
-                    importViewModel = importViewModel
+                    importViewModel = importViewModel,
+                    alarmScheduler = app.alarmScheduler
                 )
             }
         }
