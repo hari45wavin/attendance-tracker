@@ -1,3 +1,5 @@
 <resources>
     <string name="app_name">Attendance Tracker</string>
+    <string name="widget_name">Pending Classes</string>
+    <string name="widget_description">View today\'s pending classes and mark Yes, No, or Cancelled directly from your home screen.</string>
 </resources>

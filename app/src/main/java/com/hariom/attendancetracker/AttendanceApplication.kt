@@ -2,13 +2,16 @@ package com.hariom.attendancetracker
 
 import android.app.Application
 import com.hariom.attendancetracker.data.local.AttendanceDatabase
+import com.hariom.attendancetracker.data.local.AttendanceStatus
 import com.hariom.attendancetracker.data.remote.GeminiTimetableScannerService
 import com.hariom.attendancetracker.data.remote.TimetableScannerService
 import com.hariom.attendancetracker.data.repository.AttendanceRepository
 import com.hariom.attendancetracker.data.repository.RoomAttendanceRepository
 import com.hariom.attendancetracker.notifications.AttendanceNotificationHelper
 import com.hariom.attendancetracker.notifications.ClassAlarmScheduler
+import com.hariom.attendancetracker.notifications.ClassAlarmTimeCalculator
 import com.hariom.attendancetracker.notifications.TimetableAlarmScheduler
+import com.hariom.attendancetracker.widget.PendingClassesWidget
 
 /**
  * Application entry point providing lazy access to the local Room database, repository,
@@ -29,7 +32,21 @@ class AttendanceApplication : Application() {
     val repository: AttendanceRepository by lazy {
         RoomAttendanceRepository(
             database = database,
-            alarmScheduler = alarmScheduler
+            alarmScheduler = alarmScheduler,
+            onAttendanceChanged = {
+                PendingClassesWidget.refreshAll(this)
+            },
+            onSlotAnswered = { subjectId, date, startTime, endTime, status ->
+                if (status != AttendanceStatus.PENDING) {
+                    val notificationId = ClassAlarmTimeCalculator.notificationIdForOccurrence(
+                        subjectId = subjectId,
+                        date = date,
+                        startTime = startTime,
+                        endTime = endTime
+                    )
+                    AttendanceNotificationHelper.dismissNotification(this, notificationId)
+                }
+            }
         )
     }
 

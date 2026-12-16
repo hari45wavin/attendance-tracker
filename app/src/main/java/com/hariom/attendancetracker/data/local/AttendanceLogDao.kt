@@ -9,6 +9,18 @@ import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
 
 /**
+ * Projection of a pending [AttendanceLog] joined with its [Subject.name] for widget display.
+ */
+data class PendingAttendanceItem(
+    val logId: Long,
+    val subjectId: Long,
+    val subjectName: String,
+    val date: String,
+    val startTime: String,
+    val endTime: String
+)
+
+/**
  * Data access object for [AttendanceLog] entries.
  */
 @Dao
@@ -21,6 +33,44 @@ interface AttendanceLogDao {
 
     @Query("SELECT * FROM attendance_logs WHERE date = :date ORDER BY startTime ASC, id ASC")
     fun observeLogsForDate(date: String): Flow<List<AttendanceLog>>
+
+    @Query(
+        """
+        SELECT attendance_logs.id AS logId,
+               attendance_logs.subjectId AS subjectId,
+               subjects.name AS subjectName,
+               attendance_logs.date AS date,
+               attendance_logs.startTime AS startTime,
+               attendance_logs.endTime AS endTime
+        FROM attendance_logs
+        INNER JOIN subjects ON subjects.id = attendance_logs.subjectId
+        WHERE attendance_logs.date = :date AND attendance_logs.status = :status
+        ORDER BY attendance_logs.startTime ASC, attendance_logs.id ASC
+        """
+    )
+    fun observePendingItemsForDate(
+        date: String,
+        status: AttendanceStatus = AttendanceStatus.PENDING
+    ): Flow<List<PendingAttendanceItem>>
+
+    @Query(
+        """
+        SELECT attendance_logs.id AS logId,
+               attendance_logs.subjectId AS subjectId,
+               subjects.name AS subjectName,
+               attendance_logs.date AS date,
+               attendance_logs.startTime AS startTime,
+               attendance_logs.endTime AS endTime
+        FROM attendance_logs
+        INNER JOIN subjects ON subjects.id = attendance_logs.subjectId
+        WHERE attendance_logs.date = :date AND attendance_logs.status = :status
+        ORDER BY attendance_logs.startTime ASC, attendance_logs.id ASC
+        """
+    )
+    suspend fun getPendingItemsForDate(
+        date: String,
+        status: AttendanceStatus = AttendanceStatus.PENDING
+    ): List<PendingAttendanceItem>
 
     @Query("SELECT * FROM attendance_logs WHERE id = :logId")
     suspend fun getLogById(logId: Long): AttendanceLog?

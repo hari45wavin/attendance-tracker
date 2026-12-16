@@ -15,7 +15,9 @@ import kotlinx.coroutines.flow.Flow
  */
 class RoomAttendanceRepository(
     private val database: AttendanceDatabase,
-    private val alarmScheduler: TimetableAlarmScheduler? = null
+    private val alarmScheduler: TimetableAlarmScheduler? = null,
+    private val onAttendanceChanged: (suspend () -> Unit)? = null,
+    private val onSlotAnswered: ((subjectId: Long, date: String, startTime: String, endTime: String, status: AttendanceStatus) -> Unit)? = null
 ) : AttendanceRepository {
 
     private val subjectDao = database.subjectDao()
@@ -52,6 +54,7 @@ class RoomAttendanceRepository(
     override suspend fun deleteSubject(subject: Subject) {
         subjectDao.deleteSubject(subject)
         alarmScheduler?.syncAllClassAlarms()
+        onAttendanceChanged?.invoke()
     }
 
     override suspend fun addSchedule(
@@ -83,41 +86,9 @@ class RoomAttendanceRepository(
         startTime: String,
         endTime: String,
         status: AttendanceStatus
-    ): Long = database.withTransaction {
-        val logId = attendanceLogDao.insertLog(
-            AttendanceLog(
-                subjectId = subjectId,
-                date = date,
-                startTime = startTime,
-                endTime = endTime,
-                status = status
-            )
-        )
-        val delta = status.toCountDelta()
-        if (delta != CountDelta.ZERO) {
-            subjectDao.adjustClassCounts(
-                subjectId = subjectId,
-                totalDelta = delta.total,
-                attendedDelta = delta.attended,
-                cancelledDelta = delta.cancelled
-            )
-        }
-        logId
-    }
-
-    override suspend fun markSlotAttendance(
-        subjectId: Long,
-        date: String,
-        startTime: String,
-        endTime: String,
-        status: AttendanceStatus,
-        existingLogId: Long?
-    ): Long = database.withTransaction {
-        val existing = existingLogId?.let { attendanceLogDao.getLogById(it) }
-            ?: attendanceLogDao.findLogForSlot(subjectId, date, startTime, endTime)
-
-        if (existing == null) {
-            val newId = attendanceLogDao.insertLog(
+    ): Long {
+        val logId = database.withTransaction {
+            val id = attendanceLogDao.insertLog(
                 AttendanceLog(
                     subjectId = subjectId,
                     date = date,
@@ -135,27 +106,69 @@ class RoomAttendanceRepository(
                     cancelledDelta = delta.cancelled
                 )
             }
-            newId
-        } else {
-            if (existing.status != status) {
-                val oldDelta = existing.status.toCountDelta()
-                val newDelta = status.toCountDelta()
-                attendanceLogDao.updateLog(existing.copy(status = status))
-                subjectDao.adjustClassCounts(
-                    subjectId = existing.subjectId,
-                    totalDelta = newDelta.total - oldDelta.total,
-                    attendedDelta = newDelta.attended - oldDelta.attended,
-                    cancelledDelta = newDelta.cancelled - oldDelta.cancelled
-                )
-            }
-            existing.id
+            id
         }
+        onSlotAnswered?.invoke(subjectId, date, startTime, endTime, status)
+        onAttendanceChanged?.invoke()
+        return logId
+    }
+
+    override suspend fun markSlotAttendance(
+        subjectId: Long,
+        date: String,
+        startTime: String,
+        endTime: String,
+        status: AttendanceStatus,
+        existingLogId: Long?
+    ): Long {
+        val id = database.withTransaction {
+            val existing = existingLogId?.let { attendanceLogDao.getLogById(it) }
+                ?: attendanceLogDao.findLogForSlot(subjectId, date, startTime, endTime)
+
+            if (existing == null) {
+                val newId = attendanceLogDao.insertLog(
+                    AttendanceLog(
+                        subjectId = subjectId,
+                        date = date,
+                        startTime = startTime,
+                        endTime = endTime,
+                        status = status
+                    )
+                )
+                val delta = status.toCountDelta()
+                if (delta != CountDelta.ZERO) {
+                    subjectDao.adjustClassCounts(
+                        subjectId = subjectId,
+                        totalDelta = delta.total,
+                        attendedDelta = delta.attended,
+                        cancelledDelta = delta.cancelled
+                    )
+                }
+                newId
+            } else {
+                if (existing.status != status) {
+                    val oldDelta = existing.status.toCountDelta()
+                    val newDelta = status.toCountDelta()
+                    attendanceLogDao.updateLog(existing.copy(status = status))
+                    subjectDao.adjustClassCounts(
+                        subjectId = existing.subjectId,
+                        totalDelta = newDelta.total - oldDelta.total,
+                        attendedDelta = newDelta.attended - oldDelta.attended,
+                        cancelledDelta = newDelta.cancelled - oldDelta.cancelled
+                    )
+                }
+                existing.id
+            }
+        }
+        onSlotAnswered?.invoke(subjectId, date, startTime, endTime, status)
+        onAttendanceChanged?.invoke()
+        return id
     }
 
     override suspend fun updateLogStatus(logId: Long, newStatus: AttendanceStatus) {
-        database.withTransaction {
-            val existing = attendanceLogDao.getLogById(logId) ?: return@withTransaction
-            if (existing.status == newStatus) return@withTransaction
+        val updated = database.withTransaction {
+            val existing = attendanceLogDao.getLogById(logId) ?: return@withTransaction null
+            if (existing.status == newStatus) return@withTransaction null
 
             val oldDelta = existing.status.toCountDelta()
             val newDelta = newStatus.toCountDelta()
@@ -167,12 +180,23 @@ class RoomAttendanceRepository(
                 attendedDelta = newDelta.attended - oldDelta.attended,
                 cancelledDelta = newDelta.cancelled - oldDelta.cancelled
             )
+            existing
+        }
+        if (updated != null) {
+            onSlotAnswered?.invoke(
+                updated.subjectId,
+                updated.date,
+                updated.startTime,
+                updated.endTime,
+                newStatus
+            )
+            onAttendanceChanged?.invoke()
         }
     }
 
     override suspend fun deleteLog(log: AttendanceLog) {
-        database.withTransaction {
-            val existing = attendanceLogDao.getLogById(log.id) ?: return@withTransaction
+        val deleted = database.withTransaction {
+            val existing = attendanceLogDao.getLogById(log.id) ?: return@withTransaction null
             val delta = existing.status.toCountDelta()
             attendanceLogDao.deleteLog(existing)
             if (delta != CountDelta.ZERO) {
@@ -183,6 +207,10 @@ class RoomAttendanceRepository(
                     cancelledDelta = -delta.cancelled
                 )
             }
+            existing
+        }
+        if (deleted != null) {
+            onAttendanceChanged?.invoke()
         }
     }
 
