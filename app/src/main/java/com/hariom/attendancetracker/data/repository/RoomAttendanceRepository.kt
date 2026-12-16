@@ -1,0 +1,150 @@
+package com.hariom.attendancetracker.data.repository
+
+import androidx.room.withTransaction
+import com.hariom.attendancetracker.data.local.AttendanceDatabase
+import com.hariom.attendancetracker.data.local.AttendanceLog
+import com.hariom.attendancetracker.data.local.AttendanceStatus
+import com.hariom.attendancetracker.data.local.Subject
+import com.hariom.attendancetracker.data.local.WeeklySchedule
+import kotlinx.coroutines.flow.Flow
+
+/**
+ * Room-backed [AttendanceRepository] that keeps [Subject] aggregate counters synchronized
+ * with [AttendanceLog] mutations inside database transactions.
+ */
+class RoomAttendanceRepository(
+    private val database: AttendanceDatabase
+) : AttendanceRepository {
+
+    private val subjectDao = database.subjectDao()
+    private val attendanceLogDao = database.attendanceLogDao()
+    private val weeklyScheduleDao = database.weeklyScheduleDao()
+
+    override fun observeAllSubjects(): Flow<List<Subject>> =
+        subjectDao.observeAllSubjects()
+
+    override fun observeAllLogs(): Flow<List<AttendanceLog>> =
+        attendanceLogDao.observeAllLogs()
+
+    override fun observeLogsForDate(date: String): Flow<List<AttendanceLog>> =
+        attendanceLogDao.observeLogsForDate(date)
+
+    override fun observeAllSchedules(): Flow<List<WeeklySchedule>> =
+        weeklyScheduleDao.observeAllSchedules()
+
+    override fun observeSchedulesForDay(dayOfWeek: Int): Flow<List<WeeklySchedule>> =
+        weeklyScheduleDao.observeSchedulesForDay(dayOfWeek)
+
+    override suspend fun addSubject(name: String, targetPercentage: Float): Long =
+        subjectDao.insertSubject(
+            Subject(
+                name = name.trim(),
+                targetPercentage = targetPercentage
+            )
+        )
+
+    override suspend fun updateSubject(subject: Subject) {
+        subjectDao.updateSubject(subject)
+    }
+
+    override suspend fun deleteSubject(subject: Subject) {
+        subjectDao.deleteSubject(subject)
+    }
+
+    override suspend fun addSchedule(
+        dayOfWeek: Int,
+        subjectId: Long,
+        startTime: String,
+        endTime: String
+    ): Long = weeklyScheduleDao.insertSchedule(
+        WeeklySchedule(
+            dayOfWeek = dayOfWeek,
+            subjectId = subjectId,
+            startTime = startTime.trim(),
+            endTime = endTime.trim()
+        )
+    )
+
+    override suspend fun deleteSchedule(schedule: WeeklySchedule) {
+        weeklyScheduleDao.deleteSchedule(schedule)
+    }
+
+    override suspend fun recordAttendance(
+        subjectId: Long,
+        date: String,
+        startTime: String,
+        endTime: String,
+        status: AttendanceStatus
+    ): Long = database.withTransaction {
+        val logId = attendanceLogDao.insertLog(
+            AttendanceLog(
+                subjectId = subjectId,
+                date = date,
+                startTime = startTime,
+                endTime = endTime,
+                status = status
+            )
+        )
+        val delta = status.toCountDelta()
+        if (delta != CountDelta.ZERO) {
+            subjectDao.adjustClassCounts(
+                subjectId = subjectId,
+                totalDelta = delta.total,
+                attendedDelta = delta.attended,
+                cancelledDelta = delta.cancelled
+            )
+        }
+        logId
+    }
+
+    override suspend fun updateLogStatus(logId: Long, newStatus: AttendanceStatus) {
+        database.withTransaction {
+            val existing = attendanceLogDao.getLogById(logId) ?: return@withTransaction
+            if (existing.status == newStatus) return@withTransaction
+
+            val oldDelta = existing.status.toCountDelta()
+            val newDelta = newStatus.toCountDelta()
+
+            attendanceLogDao.updateLog(existing.copy(status = newStatus))
+            subjectDao.adjustClassCounts(
+                subjectId = existing.subjectId,
+                totalDelta = newDelta.total - oldDelta.total,
+                attendedDelta = newDelta.attended - oldDelta.attended,
+                cancelledDelta = newDelta.cancelled - oldDelta.cancelled
+            )
+        }
+    }
+
+    override suspend fun deleteLog(log: AttendanceLog) {
+        database.withTransaction {
+            val existing = attendanceLogDao.getLogById(log.id) ?: return@withTransaction
+            val delta = existing.status.toCountDelta()
+            attendanceLogDao.deleteLog(existing)
+            if (delta != CountDelta.ZERO) {
+                subjectDao.adjustClassCounts(
+                    subjectId = existing.subjectId,
+                    totalDelta = -delta.total,
+                    attendedDelta = -delta.attended,
+                    cancelledDelta = -delta.cancelled
+                )
+            }
+        }
+    }
+
+    private data class CountDelta(
+        val total: Int,
+        val attended: Int,
+        val cancelled: Int
+    ) {
+        companion object {
+            val ZERO = CountDelta(0, 0, 0)
+        }
+    }
+
+    private fun AttendanceStatus.toCountDelta(): CountDelta = when (this) {
+        AttendanceStatus.PENDING -> CountDelta.ZERO
+        AttendanceStatus.PRESENT -> CountDelta(total = 1, attended = 1, cancelled = 0)
+        AttendanceStatus.ABSENT -> CountDelta(total = 1, attended = 0, cancelled = 0)
+        AttendanceStatus.CANCELLED -> CountDelta(total = 1, attended = 0, cancelled = 1)
+    }
+}

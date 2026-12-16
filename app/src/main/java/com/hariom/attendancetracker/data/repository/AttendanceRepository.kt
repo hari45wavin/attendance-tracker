@@ -1,0 +1,42 @@
+package com.hariom.attendancetracker.data.repository
+
+import com.hariom.attendancetracker.data.local.AttendanceLog
+import com.hariom.attendancetracker.data.local.AttendanceStatus
+import com.hariom.attendancetracker.data.local.Subject
+import com.hariom.attendancetracker.data.local.WeeklySchedule
+import kotlinx.coroutines.flow.Flow
+
+/**
+ * Abstraction over local persistence for subjects, attendance logs, and weekly schedules.
+ */
+interface AttendanceRepository {
+    fun observeAllSubjects(): Flow<List<Subject>>
+    fun observeAllLogs(): Flow<List<AttendanceLog>>
+    fun observeLogsForDate(date: String): Flow<List<AttendanceLog>>
+    fun observeAllSchedules(): Flow<List<WeeklySchedule>>
+    fun observeSchedulesForDay(dayOfWeek: Int): Flow<List<WeeklySchedule>>
+
+    suspend fun addSubject(name: String, targetPercentage: Float): Long
+    suspend fun updateSubject(subject: Subject)
+    suspend fun deleteSubject(subject: Subject)
+
+    suspend fun addSchedule(
+        dayOfWeek: Int,
+        subjectId: Long,
+        startTime: String,
+        endTime: String
+    ): Long
+
+    suspend fun deleteSchedule(schedule: WeeklySchedule)
+
+    suspend fun recordAttendance(
+        subjectId: Long,
+        date: String,
+        startTime: String,
+        endTime: String,
+        status: AttendanceStatus
+    ): Long
+
+    suspend fun updateLogStatus(logId: Long, newStatus: AttendanceStatus)
+    suspend fun deleteLog(log: AttendanceLog)
+}

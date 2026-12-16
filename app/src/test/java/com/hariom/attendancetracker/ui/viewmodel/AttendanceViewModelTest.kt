@@ -1,0 +1,223 @@
+package com.hariom.attendancetracker.ui.viewmodel
+
+import com.hariom.attendancetracker.data.local.AttendanceLog
+import com.hariom.attendancetracker.data.local.AttendanceStatus
+import com.hariom.attendancetracker.data.local.Subject
+import com.hariom.attendancetracker.data.local.WeeklySchedule
+import com.hariom.attendancetracker.data.repository.AttendanceRepository
+import java.time.LocalDate
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class AttendanceViewModelTest {
+
+    private val testDispatcher = StandardTestDispatcher()
+
+    @Before
+    fun setup() {
+        Dispatchers.setMain(testDispatcher)
+    }
+
+    @After
+    fun tearDown() {
+        Dispatchers.resetMain()
+    }
+
+    @Test
+    fun uiState_computesLivePercentageAndHandlesZeroDivision() = runTest(testDispatcher) {
+        val repository = FakeAttendanceRepository()
+        val viewModel = AttendanceViewModel(
+            repository = repository,
+            todayProvider = { LocalDate.of(2026, 12, 17) }
+        )
+        val collectJob = viewModel.uiState.launchIn(backgroundScope)
+
+        viewModel.addSubject("Algorithms", targetPercentage = 75f)
+        viewModel.addSubject("Operating Systems", targetPercentage = 80f)
+        advanceUntilIdle()
+
+        // Initially 0 classes -> 0f safely
+        var state = viewModel.uiState.value
+        assertEquals(2, state.subjects.size)
+        assertEquals(0f, state.overallPercentage, 0.0f)
+        assertFalse(state.subjects[0].isOnTrack)
+
+        val algoId = state.subjects.first { it.subject.name == "Algorithms" }.subject.id
+        val osId = state.subjects.first { it.subject.name == "Operating Systems" }.subject.id
+
+        // Algorithms: 3 present, 1 absent, 1 cancelled -> 3 / (5 - 1) * 100 = 75.0%
+        repeat(3) {
+            viewModel.recordClassAttendance(algoId, AttendanceStatus.PRESENT)
+        }
+        viewModel.recordClassAttendance(algoId, AttendanceStatus.ABSENT)
+        viewModel.recordClassAttendance(algoId, AttendanceStatus.CANCELLED)
+
+        // OS: 1 cancelled, 0 held -> still 0% without div-by-zero
+        viewModel.recordClassAttendance(osId, AttendanceStatus.CANCELLED)
+        advanceUntilIdle()
+
+        state = viewModel.uiState.value
+        val algoUi = state.subjects.first { it.subject.id == algoId }
+        val osUi = state.subjects.first { it.subject.id == osId }
+
+        assertEquals(4, algoUi.effectiveClasses)
+        assertEquals(75.0f, algoUi.attendancePercentage, 0.001f)
+        assertTrue(algoUi.isOnTrack)
+
+        assertEquals(0, osUi.effectiveClasses)
+        assertEquals(0f, osUi.attendancePercentage, 0.0f)
+        assertFalse(osUi.isOnTrack)
+
+        // Overall: 3 attended / (6 total - 2 cancelled = 4 effective) * 100 = 75.0%
+        assertEquals(3, state.totalAttended)
+        assertEquals(4, state.totalEffectiveClasses)
+        assertEquals(75.0f, state.overallPercentage, 0.001f)
+
+        // Transitioning a log from ABSENT to PRESENT updates live percentage to 100%
+        val absentLog = state.logs.first {
+            it.log.subjectId == algoId && it.log.status == AttendanceStatus.ABSENT
+        }
+        viewModel.updateLogStatus(absentLog.log.id, AttendanceStatus.PRESENT)
+        advanceUntilIdle()
+
+        state = viewModel.uiState.value
+        val updatedAlgo = state.subjects.first { it.subject.id == algoId }
+        assertEquals(100.0f, updatedAlgo.attendancePercentage, 0.001f)
+        assertEquals(100.0f, state.overallPercentage, 0.001f)
+
+        collectJob.cancel()
+    }
+
+    private class FakeAttendanceRepository : AttendanceRepository {
+        private var nextSubjectId = 1L
+        private var nextScheduleId = 1L
+        private var nextLogId = 1L
+
+        private val subjects = MutableStateFlow<List<Subject>>(emptyList())
+        private val schedules = MutableStateFlow<List<WeeklySchedule>>(emptyList())
+        private val logs = MutableStateFlow<List<AttendanceLog>>(emptyList())
+
+        override fun observeAllSubjects(): Flow<List<Subject>> = subjects
+        override fun observeAllLogs(): Flow<List<AttendanceLog>> = logs
+        override fun observeLogsForDate(date: String): Flow<List<AttendanceLog>> =
+            logs.map { list -> list.filter { it.date == date } }
+
+        override fun observeAllSchedules(): Flow<List<WeeklySchedule>> = schedules
+        override fun observeSchedulesForDay(dayOfWeek: Int): Flow<List<WeeklySchedule>> =
+            schedules.map { list -> list.filter { it.dayOfWeek == dayOfWeek } }
+
+        override suspend fun addSubject(name: String, targetPercentage: Float): Long {
+            val id = nextSubjectId++
+            subjects.value = subjects.value + Subject(
+                id = id,
+                name = name,
+                targetPercentage = targetPercentage
+            )
+            return id
+        }
+
+        override suspend fun updateSubject(subject: Subject) {
+            subjects.value = subjects.value.map { if (it.id == subject.id) subject else it }
+        }
+
+        override suspend fun deleteSubject(subject: Subject) {
+            subjects.value = subjects.value.filterNot { it.id == subject.id }
+            schedules.value = schedules.value.filterNot { it.subjectId == subject.id }
+            logs.value = logs.value.filterNot { it.subjectId == subject.id }
+        }
+
+        override suspend fun addSchedule(
+            dayOfWeek: Int,
+            subjectId: Long,
+            startTime: String,
+            endTime: String
+        ): Long {
+            val id = nextScheduleId++
+            schedules.value = schedules.value + WeeklySchedule(
+                id = id,
+                dayOfWeek = dayOfWeek,
+                subjectId = subjectId,
+                startTime = startTime,
+                endTime = endTime
+            )
+            return id
+        }
+
+        override suspend fun deleteSchedule(schedule: WeeklySchedule) {
+            schedules.value = schedules.value.filterNot { it.id == schedule.id }
+        }
+
+        override suspend fun recordAttendance(
+            subjectId: Long,
+            date: String,
+            startTime: String,
+            endTime: String,
+            status: AttendanceStatus
+        ): Long {
+            val id = nextLogId++
+            logs.value = logs.value + AttendanceLog(
+                id = id,
+                subjectId = subjectId,
+                date = date,
+                startTime = startTime,
+                endTime = endTime,
+                status = status
+            )
+            applyDelta(subjectId, deltaFor(status), sign = 1)
+            return id
+        }
+
+        override suspend fun updateLogStatus(logId: Long, newStatus: AttendanceStatus) {
+            val existing = logs.value.firstOrNull { it.id == logId } ?: return
+            if (existing.status == newStatus) return
+            logs.value = logs.value.map {
+                if (it.id == logId) it.copy(status = newStatus) else it
+            }
+            applyDelta(existing.subjectId, deltaFor(existing.status), sign = -1)
+            applyDelta(existing.subjectId, deltaFor(newStatus), sign = 1)
+        }
+
+        override suspend fun deleteLog(log: AttendanceLog) {
+            val existing = logs.value.firstOrNull { it.id == log.id } ?: return
+            logs.value = logs.value.filterNot { it.id == log.id }
+            applyDelta(existing.subjectId, deltaFor(existing.status), sign = -1)
+        }
+
+        private fun deltaFor(status: AttendanceStatus): Triple<Int, Int, Int> = when (status) {
+            AttendanceStatus.PENDING -> Triple(0, 0, 0)
+            AttendanceStatus.PRESENT -> Triple(1, 1, 0)
+            AttendanceStatus.ABSENT -> Triple(1, 0, 0)
+            AttendanceStatus.CANCELLED -> Triple(1, 0, 1)
+        }
+
+        private fun applyDelta(subjectId: Long, delta: Triple<Int, Int, Int>, sign: Int) {
+            subjects.value = subjects.value.map { subject ->
+                if (subject.id != subjectId) {
+                    subject
+                } else {
+                    subject.copy(
+                        totalClasses = (subject.totalClasses + sign * delta.first).coerceAtLeast(0),
+                        attendedClasses = (subject.attendedClasses + sign * delta.second).coerceAtLeast(0),
+                        cancelledClasses = (subject.cancelledClasses + sign * delta.third).coerceAtLeast(0)
+                    )
+                }
+            }
+        }
+    }
+}
