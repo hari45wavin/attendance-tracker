@@ -17,8 +17,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Book
 import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.UploadFile
@@ -33,7 +33,6 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.NavigationBar
@@ -68,7 +67,7 @@ import java.time.format.TextStyle
 import java.util.Locale
 
 private enum class AttendanceTab(val label: String) {
-    SUBJECTS("Subjects"),
+    DASHBOARD("Dashboard"),
     SCHEDULE("Schedule"),
     LOGS("Logs"),
     IMPORT("Import")
@@ -82,7 +81,7 @@ fun AttendanceScreen(
     modifier: Modifier = Modifier
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-    var selectedTab by remember { mutableStateOf(AttendanceTab.SUBJECTS) }
+    var selectedTab by remember { mutableStateOf(AttendanceTab.DASHBOARD) }
     var showAddSubjectDialog by remember { mutableStateOf(false) }
     var showAddScheduleDialog by remember { mutableStateOf(false) }
 
@@ -96,10 +95,10 @@ fun AttendanceScreen(
         bottomBar = {
             NavigationBar {
                 NavigationBarItem(
-                    selected = selectedTab == AttendanceTab.SUBJECTS,
-                    onClick = { selectedTab = AttendanceTab.SUBJECTS },
-                    icon = { Icon(Icons.Default.Book, contentDescription = null) },
-                    label = { Text(AttendanceTab.SUBJECTS.label) }
+                    selected = selectedTab == AttendanceTab.DASHBOARD,
+                    onClick = { selectedTab = AttendanceTab.DASHBOARD },
+                    icon = { Icon(Icons.Default.Dashboard, contentDescription = null) },
+                    label = { Text(AttendanceTab.DASHBOARD.label) }
                 )
                 NavigationBarItem(
                     selected = selectedTab == AttendanceTab.SCHEDULE,
@@ -123,7 +122,7 @@ fun AttendanceScreen(
         },
         floatingActionButton = {
             when (selectedTab) {
-                AttendanceTab.SUBJECTS -> {
+                AttendanceTab.DASHBOARD -> {
                     FloatingActionButton(onClick = { showAddSubjectDialog = true }) {
                         Icon(Icons.Default.Add, contentDescription = "Add Subject")
                     }
@@ -141,12 +140,13 @@ fun AttendanceScreen(
     ) { innerPadding ->
         Box(modifier = Modifier.padding(innerPadding)) {
             when (selectedTab) {
-                AttendanceTab.SUBJECTS -> SubjectsTabContent(
+                AttendanceTab.DASHBOARD -> DashboardScreen(
                     uiState = uiState,
-                    onMarkAttendance = { subjectId, status ->
-                        viewModel.recordClassAttendance(subjectId = subjectId, status = status)
-                    },
-                    onDeleteSubject = { viewModel.deleteSubject(it.subject) }
+                    onMarkTodayClass = viewModel::markTodayClass,
+                    onUpdateLogStatus = viewModel::updateLogStatus,
+                    onDeleteLog = { viewModel.deleteLog(it.log) },
+                    onDeleteSubject = viewModel::deleteSubject,
+                    onOpenImport = { selectedTab = AttendanceTab.IMPORT }
                 )
                 AttendanceTab.SCHEDULE -> ScheduleTabContent(
                     schedules = uiState.schedules,
@@ -199,161 +199,6 @@ fun AttendanceScreen(
                 showAddScheduleDialog = false
             }
         )
-    }
-}
-
-@Composable
-private fun SubjectsTabContent(
-    uiState: AttendanceUiState,
-    onMarkAttendance: (Long, AttendanceStatus) -> Unit,
-    onDeleteSubject: (SubjectAttendanceUiModel) -> Unit
-) {
-    LazyColumn(
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-        modifier = Modifier.fillMaxSize()
-    ) {
-        item {
-            OverallSummaryCard(uiState = uiState)
-        }
-
-        if (uiState.subjects.isEmpty()) {
-            item {
-                EmptyStateCard(
-                    title = "No subjects yet",
-                    subtitle = "Tap + to add your first subject and start tracking attendance."
-                )
-            }
-        } else {
-            items(uiState.subjects, key = { it.subject.id }) { item ->
-                SubjectCard(
-                    item = item,
-                    onMarkAttendance = { status -> onMarkAttendance(item.subject.id, status) },
-                    onDelete = { onDeleteSubject(item) }
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun OverallSummaryCard(uiState: AttendanceUiState) {
-    Card(
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.primaryContainer
-        ),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Text(
-                text = "Overall Attendance",
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onPrimaryContainer
-            )
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = if (uiState.totalEffectiveClasses > 0) {
-                    String.format(Locale.US, "%.1f%%", uiState.overallPercentage)
-                } else {
-                    "No classes held yet"
-                },
-                style = MaterialTheme.typography.headlineMedium,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onPrimaryContainer
-            )
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = "${uiState.totalAttended} / ${uiState.totalEffectiveClasses} effective classes attended",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onPrimaryContainer
-            )
-        }
-    }
-}
-
-@Composable
-private fun SubjectCard(
-    item: SubjectAttendanceUiModel,
-    onMarkAttendance: (AttendanceStatus) -> Unit,
-    onDelete: () -> Unit
-) {
-    val subject = item.subject
-    val percentageText = if (item.effectiveClasses > 0) {
-        String.format(Locale.US, "%.1f%%", item.attendancePercentage)
-    } else {
-        "--%"
-    }
-
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = subject.name,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Text(
-                        text = "Target: ${subject.targetPercentage.toInt()}% • " +
-                            "${subject.attendedClasses}/${item.effectiveClasses} held " +
-                            "(${subject.cancelledClasses} cancelled)",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                Text(
-                    text = percentageText,
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = when {
-                        item.effectiveClasses == 0 -> MaterialTheme.colorScheme.onSurfaceVariant
-                        item.isOnTrack -> MaterialTheme.colorScheme.primary
-                        else -> MaterialTheme.colorScheme.error
-                    }
-                )
-                IconButton(onClick = onDelete) {
-                    Icon(
-                        imageVector = Icons.Default.Delete,
-                        contentDescription = "Delete ${subject.name}"
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(8.dp))
-            LinearProgressIndicator(
-                progress = { (item.attendancePercentage / 100f).coerceIn(0f, 1f) },
-                modifier = Modifier.fillMaxWidth()
-            )
-            Spacer(modifier = Modifier.height(12.dp))
-
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                OutlinedButton(
-                    onClick = { onMarkAttendance(AttendanceStatus.PRESENT) },
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Text("Present")
-                }
-                OutlinedButton(
-                    onClick = { onMarkAttendance(AttendanceStatus.ABSENT) },
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Text("Absent")
-                }
-                OutlinedButton(
-                    onClick = { onMarkAttendance(AttendanceStatus.CANCELLED) },
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Text("Cancel")
-                }
-            }
-        }
     }
 }
 

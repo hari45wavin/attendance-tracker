@@ -25,6 +25,21 @@ interface AttendanceLogDao {
     @Query("SELECT * FROM attendance_logs WHERE id = :logId")
     suspend fun getLogById(logId: Long): AttendanceLog?
 
+    @Query(
+        """
+        SELECT * FROM attendance_logs
+        WHERE subjectId = :subjectId AND date = :date AND startTime = :startTime AND endTime = :endTime
+        ORDER BY id DESC
+        LIMIT 1
+        """
+    )
+    suspend fun findLogForSlot(
+        subjectId: Long,
+        date: String,
+        startTime: String,
+        endTime: String
+    ): AttendanceLog?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertLog(log: AttendanceLog): Long
 

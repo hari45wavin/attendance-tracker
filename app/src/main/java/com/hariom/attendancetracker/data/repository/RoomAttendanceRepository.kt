@@ -97,6 +97,53 @@ class RoomAttendanceRepository(
         logId
     }
 
+    override suspend fun markSlotAttendance(
+        subjectId: Long,
+        date: String,
+        startTime: String,
+        endTime: String,
+        status: AttendanceStatus,
+        existingLogId: Long?
+    ): Long = database.withTransaction {
+        val existing = existingLogId?.let { attendanceLogDao.getLogById(it) }
+            ?: attendanceLogDao.findLogForSlot(subjectId, date, startTime, endTime)
+
+        if (existing == null) {
+            val newId = attendanceLogDao.insertLog(
+                AttendanceLog(
+                    subjectId = subjectId,
+                    date = date,
+                    startTime = startTime,
+                    endTime = endTime,
+                    status = status
+                )
+            )
+            val delta = status.toCountDelta()
+            if (delta != CountDelta.ZERO) {
+                subjectDao.adjustClassCounts(
+                    subjectId = subjectId,
+                    totalDelta = delta.total,
+                    attendedDelta = delta.attended,
+                    cancelledDelta = delta.cancelled
+                )
+            }
+            newId
+        } else {
+            if (existing.status != status) {
+                val oldDelta = existing.status.toCountDelta()
+                val newDelta = status.toCountDelta()
+                attendanceLogDao.updateLog(existing.copy(status = status))
+                subjectDao.adjustClassCounts(
+                    subjectId = existing.subjectId,
+                    totalDelta = newDelta.total - oldDelta.total,
+                    attendedDelta = newDelta.attended - oldDelta.attended,
+                    cancelledDelta = newDelta.cancelled - oldDelta.cancelled
+                )
+            }
+            existing.id
+        }
+    }
+
     override suspend fun updateLogStatus(logId: Long, newStatus: AttendanceStatus) {
         database.withTransaction {
             val existing = attendanceLogDao.getLogById(logId) ?: return@withTransaction

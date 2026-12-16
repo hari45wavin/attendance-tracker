@@ -55,6 +55,15 @@ interface AttendanceRepository {
         status: AttendanceStatus
     ): Long
 
+    suspend fun markSlotAttendance(
+        subjectId: Long,
+        date: String,
+        startTime: String,
+        endTime: String,
+        status: AttendanceStatus,
+        existingLogId: Long? = null
+    ): Long
+
     suspend fun updateLogStatus(logId: Long, newStatus: AttendanceStatus)
     suspend fun deleteLog(log: AttendanceLog)
 

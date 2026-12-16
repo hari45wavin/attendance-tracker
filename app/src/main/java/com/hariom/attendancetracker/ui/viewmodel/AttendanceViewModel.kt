@@ -10,6 +10,8 @@ import com.hariom.attendancetracker.data.local.WeeklySchedule
 import com.hariom.attendancetracker.data.repository.AttendanceRepository
 import com.hariom.attendancetracker.domain.AttendanceCalculator
 import java.time.LocalDate
+import java.time.format.TextStyle
+import java.util.Locale
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -43,9 +45,26 @@ data class AttendanceLogUiModel(
 )
 
 /**
+ * UI projection for a class in the Today's Classes queue.
+ */
+data class TodayClassUiModel(
+    val scheduleId: Long?,
+    val logId: Long?,
+    val subjectId: Long,
+    val subjectName: String,
+    val date: String,
+    val startTime: String,
+    val endTime: String,
+    val status: AttendanceStatus
+)
+
+/**
  * Immutable screen state consumed by the Compose UI.
  */
 data class AttendanceUiState(
+    val todayDate: String = "",
+    val todayDayLabel: String = "",
+    val todayClasses: List<TodayClassUiModel> = emptyList(),
     val subjects: List<SubjectAttendanceUiModel> = emptyList(),
     val schedules: List<WeeklyScheduleUiModel> = emptyList(),
     val logs: List<AttendanceLogUiModel> = emptyList(),
@@ -100,7 +119,57 @@ class AttendanceViewModel(
             cancelledClasses = totalCancelled
         )
 
+        val today = todayProvider()
+        val todayDateStr = today.toString()
+        val todayDayOfWeek = today.dayOfWeek.value
+        val todayDayLabel = today.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.getDefault())
+        val todayLogs = logs.filter { it.date == todayDateStr }
+        val matchedLogIds = mutableSetOf<Long>()
+
+        val scheduledToday = schedules
+            .filter { it.dayOfWeek == todayDayOfWeek }
+            .sortedBy { it.startTime }
+            .map { slot ->
+                val matchingLog = todayLogs.firstOrNull { log ->
+                    log.id !in matchedLogIds &&
+                        log.subjectId == slot.subjectId &&
+                        log.startTime == slot.startTime &&
+                        log.endTime == slot.endTime
+                }
+                if (matchingLog != null) {
+                    matchedLogIds += matchingLog.id
+                }
+                TodayClassUiModel(
+                    scheduleId = slot.id,
+                    logId = matchingLog?.id,
+                    subjectId = slot.subjectId,
+                    subjectName = subjectNameById[slot.subjectId] ?: "Unknown Subject",
+                    date = todayDateStr,
+                    startTime = slot.startTime,
+                    endTime = slot.endTime,
+                    status = matchingLog?.status ?: AttendanceStatus.PENDING
+                )
+            }
+
+        val extraTodayLogs = todayLogs
+            .filter { it.id !in matchedLogIds }
+            .map { log ->
+                TodayClassUiModel(
+                    scheduleId = null,
+                    logId = log.id,
+                    subjectId = log.subjectId,
+                    subjectName = subjectNameById[log.subjectId] ?: "Unknown Subject",
+                    date = log.date,
+                    startTime = log.startTime,
+                    endTime = log.endTime,
+                    status = log.status
+                )
+            }
+
         AttendanceUiState(
+            todayDate = todayDateStr,
+            todayDayLabel = todayDayLabel,
+            todayClasses = scheduledToday + extraTodayLogs,
             subjects = subjectModels,
             schedules = schedules.map { slot ->
                 WeeklyScheduleUiModel(
@@ -176,6 +245,19 @@ class AttendanceViewModel(
                 startTime = startTime,
                 endTime = endTime,
                 status = status
+            )
+        }
+    }
+
+    fun markTodayClass(item: TodayClassUiModel, status: AttendanceStatus) {
+        viewModelScope.launch {
+            repository.markSlotAttendance(
+                subjectId = item.subjectId,
+                date = item.date,
+                startTime = item.startTime,
+                endTime = item.endTime,
+                status = status,
+                existingLogId = item.logId
             )
         }
     }

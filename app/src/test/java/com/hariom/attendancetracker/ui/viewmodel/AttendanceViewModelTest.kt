@@ -106,6 +106,67 @@ class AttendanceViewModelTest {
         collectJob.cancel()
     }
 
+    @Test
+    fun todayClasses_filtersCurrentDayAndUpdatesAttendanceWithoutDuplicates() = runTest(testDispatcher) {
+        val repository = FakeAttendanceRepository()
+        // 2026-12-17 is a Thursday (dayOfWeek = 4)
+        val thursday = LocalDate.of(2026, 12, 17)
+        val viewModel = AttendanceViewModel(
+            repository = repository,
+            todayProvider = { thursday }
+        )
+        val collectJob = viewModel.uiState.launchIn(backgroundScope)
+
+        viewModel.addSubject("Compilers", targetPercentage = 75f)
+        viewModel.addSubject("Networks", targetPercentage = 75f)
+        advanceUntilIdle()
+
+        val compilersId = viewModel.uiState.value.subjects.first { it.subject.name == "Compilers" }.subject.id
+        val networksId = viewModel.uiState.value.subjects.first { it.subject.name == "Networks" }.subject.id
+
+        // Two Thursday classes + one Friday class (dayOfWeek = 5)
+        viewModel.addSchedule(dayOfWeek = 4, subjectId = networksId, startTime = "11:00", endTime = "12:00")
+        viewModel.addSchedule(dayOfWeek = 4, subjectId = compilersId, startTime = "09:00", endTime = "10:00")
+        viewModel.addSchedule(dayOfWeek = 5, subjectId = compilersId, startTime = "09:00", endTime = "10:00")
+        advanceUntilIdle()
+
+        var state = viewModel.uiState.value
+        assertEquals("Thursday", state.todayDayLabel)
+        assertEquals(2, state.todayClasses.size)
+        // Sorted chronologically by startTime
+        assertEquals("Compilers", state.todayClasses[0].subjectName)
+        assertEquals(AttendanceStatus.PENDING, state.todayClasses[0].status)
+        assertEquals("Networks", state.todayClasses[1].subjectName)
+        assertEquals(AttendanceStatus.PENDING, state.todayClasses[1].status)
+
+        // Tap "Yes" (PRESENT) on Compilers -> 100%
+        viewModel.markTodayClass(state.todayClasses[0], AttendanceStatus.PRESENT)
+        advanceUntilIdle()
+        state = viewModel.uiState.value
+        assertEquals(AttendanceStatus.PRESENT, state.todayClasses[0].status)
+        assertEquals(1, state.logs.size)
+        assertEquals(100f, state.subjects.first { it.subject.id == compilersId }.attendancePercentage, 0.001f)
+
+        // Switch same slot to "No" (ABSENT) -> updates existing log, 0% (not 2 logs!)
+        viewModel.markTodayClass(state.todayClasses[0], AttendanceStatus.ABSENT)
+        advanceUntilIdle()
+        state = viewModel.uiState.value
+        assertEquals(AttendanceStatus.ABSENT, state.todayClasses[0].status)
+        assertEquals(1, state.logs.size)
+        assertEquals(0f, state.subjects.first { it.subject.id == compilersId }.attendancePercentage, 0.001f)
+
+        // Switch same slot to "Cancelled" -> 0 effective classes -> 0% cleanly
+        viewModel.markTodayClass(state.todayClasses[0], AttendanceStatus.CANCELLED)
+        advanceUntilIdle()
+        state = viewModel.uiState.value
+        assertEquals(AttendanceStatus.CANCELLED, state.todayClasses[0].status)
+        assertEquals(1, state.logs.size)
+        assertEquals(0, state.subjects.first { it.subject.id == compilersId }.effectiveClasses)
+        assertEquals(0f, state.subjects.first { it.subject.id == compilersId }.attendancePercentage, 0.001f)
+
+        collectJob.cancel()
+    }
+
     private class FakeAttendanceRepository : AttendanceRepository {
         private var nextSubjectId = 1L
         private var nextScheduleId = 1L
@@ -183,6 +244,29 @@ class AttendanceViewModelTest {
             )
             applyDelta(subjectId, deltaFor(status), sign = 1)
             return id
+        }
+
+        override suspend fun markSlotAttendance(
+            subjectId: Long,
+            date: String,
+            startTime: String,
+            endTime: String,
+            status: AttendanceStatus,
+            existingLogId: Long?
+        ): Long {
+            val existing = existingLogId?.let { id -> logs.value.firstOrNull { it.id == id } }
+                ?: logs.value.firstOrNull {
+                    it.subjectId == subjectId &&
+                        it.date == date &&
+                        it.startTime == startTime &&
+                        it.endTime == endTime
+                }
+            return if (existing == null) {
+                recordAttendance(subjectId, date, startTime, endTime, status)
+            } else {
+                updateLogStatus(existing.id, status)
+                existing.id
+            }
         }
 
         override suspend fun updateLogStatus(logId: Long, newStatus: AttendanceStatus) {

@@ -155,6 +155,14 @@ class TimetableImportViewModelTest {
             endTime: String,
             status: AttendanceStatus
         ): Long = 1L
+        override suspend fun markSlotAttendance(
+            subjectId: Long,
+            date: String,
+            startTime: String,
+            endTime: String,
+            status: AttendanceStatus,
+            existingLogId: Long?
+        ): Long = 1L
         override suspend fun updateLogStatus(logId: Long, newStatus: AttendanceStatus) = Unit
         override suspend fun deleteLog(log: AttendanceLog) = Unit
 
