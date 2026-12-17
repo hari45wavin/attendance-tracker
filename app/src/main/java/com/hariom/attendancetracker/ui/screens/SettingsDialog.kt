@@ -23,13 +23,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -62,7 +62,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import com.hariom.attendancetracker.BuildConfig
 import com.hariom.attendancetracker.data.backup.ValidatedBackupData
-import com.hariom.attendancetracker.data.local.maskGeminiApiKey
+import com.hariom.attendancetracker.data.local.maskApiKey
+import com.hariom.attendancetracker.data.remote.ParserProviderId
 import com.hariom.attendancetracker.ui.viewmodel.TimetableImportUiState
 import java.io.IOException
 import java.time.Instant
@@ -92,9 +93,12 @@ fun SettingsDialog(
     onRequestNotificationPermission: () -> Unit,
     onRequestExactAlarmPermission: () -> Unit,
     onOpenBatteryOptimizationSettings: () -> Unit = {},
-    onSaveApiKeys: (rawKeys: String, label: String) -> Boolean,
-    onSelectSavedKey: (String) -> Unit,
-    onDeleteSavedKey: (String) -> Unit,
+    onSaveProviderSettings: (
+        primaryProvider: ParserProviderId,
+        groqApiKey: String,
+        openRouterApiKey: String,
+        geminiApiKey: String
+    ) -> Unit,
     onExportBackupJson: suspend () -> String = { "" },
     onParseBackup: (String) -> Result<ValidatedBackupData> = {
         Result.failure(IllegalStateException("Backup unavailable"))
@@ -105,9 +109,21 @@ fun SettingsDialog(
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
-    var keyInput by remember { mutableStateOf("") }
-    var labelInput by remember { mutableStateOf("") }
-    var showKeyInput by remember { mutableStateOf(false) }
+    var selectedPrimaryProvider by remember(importUiState.providerConfig.primaryProvider) {
+        mutableStateOf(importUiState.providerConfig.primaryProvider)
+    }
+    var groqKeyInput by remember(importUiState.providerConfig.groqApiKey) {
+        mutableStateOf(importUiState.providerConfig.groqApiKey)
+    }
+    var openRouterKeyInput by remember(importUiState.providerConfig.openRouterApiKey) {
+        mutableStateOf(importUiState.providerConfig.openRouterApiKey)
+    }
+    var geminiKeyInput by remember(importUiState.providerConfig.geminiApiKey) {
+        mutableStateOf(importUiState.providerConfig.geminiApiKey)
+    }
+    var showGroqKey by remember { mutableStateOf(false) }
+    var showOpenRouterKey by remember { mutableStateOf(false) }
+    var showGeminiKey by remember { mutableStateOf(false) }
     var versionTapCount by remember { mutableIntStateOf(0) }
 
     var isBackupBusy by remember { mutableStateOf(false) }
@@ -393,7 +409,7 @@ fun SettingsDialog(
                     }
                 }
 
-                // 3. Stored Gemini API Keys (Single or Multiple)
+                // 3. Timetable AI Provider & Encrypted API Keys
                 Card(
                     colors = CardDefaults.cardColors(
                         containerColor = MaterialTheme.colorScheme.surfaceVariant
@@ -414,66 +430,122 @@ fun SettingsDialog(
                                 modifier = Modifier.size(18.dp)
                             )
                             Text(
-                                text = "Gemini API Keys (${importUiState.savedKeys.size})",
+                                text = "Timetable AI Provider & Keys",
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.SemiBold
                             )
                         }
                         Text(
-                            text = "Store one or multiple Gemini API keys on this device for future timetable scans. Multiple keys are tried automatically in order if one fails.",
+                            text = "Select your primary timetable scanner. Keys are encrypted on-device with Android Keystore and excluded from backups.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
 
-                        OutlinedTextField(
-                            value = labelInput,
-                            onValueChange = { labelInput = it },
-                            label = { Text("Optional Label (for single key)") },
-                            placeholder = { Text("e.g. Personal, Backup") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
+                        Text(
+                            text = "Primary Provider",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Medium
                         )
 
-                        OutlinedTextField(
-                            value = keyInput,
-                            onValueChange = { keyInput = it },
-                            label = { Text("Paste Gemini API Key(s)") },
-                            placeholder = { Text("1 key or comma/newline separated keys") },
-                            maxLines = 3,
-                            visualTransformation = if (showKeyInput) {
-                                VisualTransformation.None
-                            } else {
-                                PasswordVisualTransformation()
-                            },
-                            trailingIcon = {
-                                IconButton(onClick = { showKeyInput = !showKeyInput }) {
-                                    Icon(
-                                        imageVector = if (showKeyInput) {
-                                            Icons.Default.VisibilityOff
+                        ParserProviderId.entries.forEach { provider ->
+                            val subtitle = when (provider) {
+                                ParserProviderId.GROQ -> "Default • ${provider.defaultModel}"
+                                ParserProviderId.OPENROUTER -> "${provider.defaultModel}"
+                                ParserProviderId.GEMINI -> "Optional • ${provider.defaultModel}"
+                            }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                RadioButton(
+                                    selected = selectedPrimaryProvider == provider,
+                                    onClick = { selectedPrimaryProvider = provider }
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = provider.displayName,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = if (selectedPrimaryProvider == provider) {
+                                            FontWeight.SemiBold
                                         } else {
-                                            Icons.Default.Visibility
-                                        },
-                                        contentDescription = if (showKeyInput) "Hide keys" else "Show keys"
+                                            FontWeight.Normal
+                                        }
+                                    )
+                                    Text(
+                                        text = subtitle,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
-                            },
-                            modifier = Modifier.fillMaxWidth()
+                            }
+                        }
+
+                        val selectedKeyDraft = when (selectedPrimaryProvider) {
+                            ParserProviderId.GROQ -> groqKeyInput
+                            ParserProviderId.OPENROUTER -> openRouterKeyInput
+                            ParserProviderId.GEMINI -> geminiKeyInput
+                        }
+                        if (selectedKeyDraft.isBlank()) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.WarningAmber,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = "No API key entered for ${selectedPrimaryProvider.displayName}.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                            }
+                        }
+
+                        ProviderApiKeyField(
+                            label = "Groq API Key",
+                            placeholder = "gsk_...",
+                            value = groqKeyInput,
+                            visible = showGroqKey,
+                            onValueChange = { groqKeyInput = it },
+                            onToggleVisibility = { showGroqKey = !showGroqKey }
+                        )
+
+                        ProviderApiKeyField(
+                            label = "OpenRouter API Key (Optional Fallback)",
+                            placeholder = "sk-or-...",
+                            value = openRouterKeyInput,
+                            visible = showOpenRouterKey,
+                            onValueChange = { openRouterKeyInput = it },
+                            onToggleVisibility = { showOpenRouterKey = !showOpenRouterKey }
+                        )
+
+                        ProviderApiKeyField(
+                            label = "Gemini API Key (Optional)",
+                            placeholder = "AIza...",
+                            value = geminiKeyInput,
+                            visible = showGeminiKey,
+                            onValueChange = { geminiKeyInput = it },
+                            onToggleVisibility = { showGeminiKey = !showGeminiKey }
                         )
 
                         Button(
                             onClick = {
-                                if (onSaveApiKeys(keyInput, labelInput)) {
-                                    keyInput = ""
-                                    labelInput = ""
-                                }
+                                onSaveProviderSettings(
+                                    selectedPrimaryProvider,
+                                    groqKeyInput,
+                                    openRouterKeyInput,
+                                    geminiKeyInput
+                                )
                             },
-                            enabled = keyInput.isNotBlank(),
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text("Save API Key(s)")
+                            Text("Save Provider Settings")
                         }
 
-                        importUiState.keyFeedbackMessage?.let { feedback ->
+                        importUiState.settingsFeedbackMessage?.let { feedback ->
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -489,40 +561,6 @@ fun SettingsDialog(
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.primary
                                 )
-                            }
-                        }
-
-                        if (importUiState.savedKeys.isNotEmpty()) {
-                            HorizontalDivider()
-                            importUiState.savedKeys.forEach { savedKey ->
-                                val isActive = savedKey.id == importUiState.activeSavedKey?.id
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    RadioButton(
-                                        selected = isActive,
-                                        onClick = { onSelectSavedKey(savedKey.id) }
-                                    )
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = savedKey.label,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal
-                                        )
-                                        Text(
-                                            text = maskGeminiApiKey(savedKey.key),
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                    IconButton(onClick = { onDeleteSavedKey(savedKey.id) }) {
-                                        Icon(
-                                            imageVector = Icons.Default.Delete,
-                                            contentDescription = "Delete ${savedKey.label}"
-                                        )
-                                    }
-                                }
                             }
                         }
                     }
@@ -731,4 +769,45 @@ fun SettingsDialog(
             }
         )
     }
+}
+
+@Composable
+private fun ProviderApiKeyField(
+    label: String,
+    placeholder: String,
+    value: String,
+    visible: Boolean,
+    onValueChange: (String) -> Unit,
+    onToggleVisibility: () -> Unit
+) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        label = { Text(label) },
+        placeholder = { Text(placeholder) },
+        supportingText = if (value.isNotBlank()) {
+            { Text("Saved: ${maskApiKey(value)}") }
+        } else {
+            null
+        },
+        singleLine = true,
+        visualTransformation = if (visible) {
+            VisualTransformation.None
+        } else {
+            PasswordVisualTransformation()
+        },
+        trailingIcon = {
+            IconButton(onClick = onToggleVisibility) {
+                Icon(
+                    imageVector = if (visible) {
+                        Icons.Default.VisibilityOff
+                    } else {
+                        Icons.Default.Visibility
+                    },
+                    contentDescription = if (visible) "Hide key" else "Show key"
+                )
+            }
+        },
+        modifier = Modifier.fillMaxWidth()
+    )
 }

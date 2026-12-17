@@ -1,20 +1,22 @@
 package com.hariom.attendancetracker.ui.viewmodel
 
+import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
-import com.hariom.attendancetracker.BuildConfig
-import com.hariom.attendancetracker.data.local.ApiKeyStore
-import com.hariom.attendancetracker.data.local.InMemoryApiKeyStore
-import com.hariom.attendancetracker.data.local.SavedGeminiApiKey
-import com.hariom.attendancetracker.data.local.StoredGeminiKeys
-import com.hariom.attendancetracker.data.local.parseGeminiApiKeys
-import com.hariom.attendancetracker.data.remote.TimetableFilePayload
-import com.hariom.attendancetracker.data.remote.TimetableScannerService
+import com.hariom.attendancetracker.data.local.InMemoryProviderConfigStore
+import com.hariom.attendancetracker.data.local.ProviderConfigStore
+import com.hariom.attendancetracker.data.local.ProviderSettingsConfig
+import com.hariom.attendancetracker.data.remote.ParserOutcome
+import com.hariom.attendancetracker.data.remote.ParserProviderId
+import com.hariom.attendancetracker.data.remote.PreparedTimetableFile
+import com.hariom.attendancetracker.data.remote.ProviderAttemptError
+import com.hariom.attendancetracker.data.remote.TimetableFilePreprocessor
+import com.hariom.attendancetracker.data.remote.TimetableParserCoordinator
 import com.hariom.attendancetracker.data.repository.AttendanceRepository
 import com.hariom.attendancetracker.data.repository.ImportedTimetableEntry
-import java.util.UUID
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -22,7 +24,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 /**
- * Editable staging representation of a class slot returned by Gemini Vision.
+ * Editable staging representation of a class slot returned by vision parsing.
  * Kept strictly in memory until the user explicitly confirms saving to Room.
  */
 data class DraftTimetableSlot(
@@ -56,143 +58,152 @@ data class DraftTimetableSlot(
 }
 
 /**
- * Immutable UI state for uploading a timetable image/PDF, extracting slots with Gemini,
- * reviewing/editing the staged slots, and confirming persistence to Room.
+ * Structured failure diagnostics rendered on the Import screen when parsing fails.
+ */
+data class ParserFailureDiagnostics(
+    val attempts: List<ProviderAttemptError>,
+    val suggestOpenRouterFallback: Boolean
+) {
+    fun formatForClipboard(): String = buildString {
+        appendLine("Timetable Extraction Failure Report")
+        attempts.forEachIndexed { index, attempt ->
+            val codeLabel = attempt.httpCode?.let { "HTTP $it" } ?: attempt.errorType
+            appendLine("${index + 1}. ${attempt.provider.displayName} (${attempt.model}) — $codeLabel")
+            appendLine("   ${attempt.sanitizedMessage}")
+        }
+        if (suggestOpenRouterFallback) {
+            appendLine("Tip: Add an optional OpenRouter API key in Settings for automatic fallback on rate limits or service outages.")
+        }
+    }.trimEnd()
+}
+
+/**
+ * Immutable UI state for uploading a timetable image/PDF, preprocessing, running
+ * Groq/OpenRouter/Gemini parsing, reviewing staged slots, and saving to Room.
  */
 data class TimetableImportUiState(
-    val selectedFile: TimetableFilePayload? = null,
-    val apiKey: String = "",
-    val savedKeys: List<SavedGeminiApiKey> = emptyList(),
-    val activeKeyId: String? = null,
+    val preparedFile: PreparedTimetableFile? = null,
+    val selectedUri: Uri? = null,
+    val providerConfig: ProviderSettingsConfig = ProviderSettingsConfig(),
+    val isPreparingFile: Boolean = false,
     val isExtracting: Boolean = false,
     val isSaving: Boolean = false,
     val hasExtractedOnce: Boolean = false,
     val draftSlots: List<DraftTimetableSlot> = emptyList(),
+    val lastProviderUsed: ParserProviderId? = null,
+    val lastModelUsed: String? = null,
+    val failureDiagnostics: ParserFailureDiagnostics? = null,
     val errorMessage: String? = null,
     val successMessage: String? = null,
-    val keyFeedbackMessage: String? = null
+    val settingsFeedbackMessage: String? = null
 ) {
-    val activeSavedKey: SavedGeminiApiKey?
-        get() = savedKeys.firstOrNull { it.id == activeKeyId } ?: savedKeys.firstOrNull()
+    val hasPrimaryKey: Boolean
+        get() = providerConfig.apiKeyFor(providerConfig.primaryProvider).isNotBlank()
+
+    val hasOpenRouterFallbackKey: Boolean
+        get() = providerConfig.openRouterApiKey.isNotBlank()
 
     val canExtract: Boolean
-        get() = selectedFile != null &&
-            (apiKey.isNotBlank() || savedKeys.isNotEmpty()) &&
+        get() = preparedFile != null &&
+            hasPrimaryKey &&
+            !isPreparingFile &&
             !isExtracting &&
             !isSaving
 
     val canConfirmSave: Boolean
-        get() = draftSlots.isNotEmpty() && draftSlots.all { it.isValid } && !isExtracting && !isSaving
+        get() = draftSlots.isNotEmpty() &&
+            draftSlots.all { it.isValid } &&
+            !isPreparingFile &&
+            !isExtracting &&
+            !isSaving
 }
 
 /**
- * Coordinates Gemini timetable extraction, persistent multi-key storage/fallback,
- * and in-memory staging before saving to Room.
+ * Coordinates timetable file preprocessing, multi-provider parsing (Groq primary + OpenRouter fallback),
+ * encrypted API key configuration, and in-memory staging before saving to Room.
  */
 class TimetableImportViewModel(
-    private val scannerService: TimetableScannerService,
+    private val parserCoordinator: TimetableParserCoordinator,
     private val repository: AttendanceRepository,
-    initialApiKey: String = BuildConfig.GEMINI_API_KEY,
-    private val apiKeyStore: ApiKeyStore = InMemoryApiKeyStore()
+    private val configStore: ProviderConfigStore = InMemoryProviderConfigStore(),
+    private val filePreprocessor: TimetableFilePreprocessor? = null
 ) : ViewModel() {
 
     private var nextDraftId = 1L
+    private var activeParseJob: Job? = null
 
-    private val _uiState = MutableStateFlow(TimetableImportUiState())
+    private val _uiState = MutableStateFlow(
+        TimetableImportUiState(providerConfig = configStore.load())
+    )
     val uiState: StateFlow<TimetableImportUiState> = _uiState.asStateFlow()
 
-    init {
-        val loaded = loadOrSeedKeys(initialApiKey)
+    fun updateProviderSettings(
+        primaryProvider: ParserProviderId,
+        groqApiKey: String,
+        openRouterApiKey: String,
+        geminiApiKey: String
+    ) {
+        val updated = ProviderSettingsConfig(
+            primaryProvider = primaryProvider,
+            groqApiKey = groqApiKey.trim(),
+            openRouterApiKey = openRouterApiKey.trim(),
+            geminiApiKey = geminiApiKey.trim()
+        )
+        configStore.save(updated)
         _uiState.update {
             it.copy(
-                savedKeys = loaded.keys,
-                activeKeyId = loaded.activeKey?.id
-            )
-        }
-    }
-
-    fun onApiKeyChanged(apiKey: String) {
-        _uiState.update {
-            it.copy(
-                apiKey = apiKey,
+                providerConfig = updated,
                 errorMessage = null,
-                keyFeedbackMessage = null
+                failureDiagnostics = null,
+                settingsFeedbackMessage = "Saved provider settings (${primaryProvider.displayName} primary)."
             )
         }
     }
 
-    fun savePastedApiKeys(
-        rawInput: String = _uiState.value.apiKey,
-        customLabel: String = ""
-    ): Boolean {
-        val tokens = parseGeminiApiKeys(rawInput)
-        if (tokens.isEmpty()) {
+    fun clearSettingsFeedback() {
+        _uiState.update { it.copy(settingsFeedbackMessage = null) }
+    }
+
+    fun onUriSelected(uri: Uri, pdfPageIndex: Int = 0) {
+        val preprocessor = filePreprocessor ?: return
+        viewModelScope.launch {
             _uiState.update {
-                it.copy(keyFeedbackMessage = "Paste one or more Gemini API keys first.")
+                it.copy(
+                    selectedUri = uri,
+                    isPreparingFile = true,
+                    errorMessage = null,
+                    failureDiagnostics = null,
+                    successMessage = null
+                )
             }
-            return false
+            runCatching { preprocessor.prepareFromUri(uri, pdfPageIndex) }
+                .onSuccess { prepared ->
+                    _uiState.update {
+                        it.copy(
+                            preparedFile = prepared,
+                            isPreparingFile = false,
+                            errorMessage = null
+                        )
+                    }
+                }
+                .onFailure { error ->
+                    _uiState.update {
+                        it.copy(
+                            isPreparingFile = false,
+                            errorMessage = error.message ?: "Unable to prepare selected file."
+                        )
+                    }
+                }
         }
-        val outcome = persistPastedKeys(rawInput = rawInput, customLabel = customLabel)
-        val message = when {
-            outcome.addedCount == 1 -> "Saved Gemini API key to device."
-            outcome.addedCount > 1 -> "Saved ${outcome.addedCount} Gemini API keys to device."
-            else -> "Selected existing saved Gemini API key."
-        }
+    }
+
+    fun onFilePrepared(prepared: PreparedTimetableFile) {
         _uiState.update {
             it.copy(
-                apiKey = "",
-                savedKeys = outcome.stored.keys,
-                activeKeyId = outcome.stored.activeKey?.id,
+                preparedFile = prepared,
+                isPreparingFile = false,
                 errorMessage = null,
-                keyFeedbackMessage = message
-            )
-        }
-        return true
-    }
-
-    fun selectActiveApiKey(keyId: String) {
-        val currentStored = currentStoredKeys()
-        if (currentStored.keys.none { it.id == keyId }) return
-        val updated = currentStored.copy(activeKeyId = keyId)
-        apiKeyStore.save(updated)
-        _uiState.update {
-            it.copy(
-                savedKeys = updated.keys,
-                activeKeyId = updated.activeKeyId,
-                errorMessage = null,
-                keyFeedbackMessage = null
-            )
-        }
-    }
-
-    fun deleteSavedApiKey(keyId: String) {
-        val currentStored = currentStoredKeys()
-        val remaining = currentStored.keys.filterNot { it.id == keyId }
-        val nextActive = if (currentStored.activeKeyId == keyId) {
-            remaining.firstOrNull()?.id
-        } else {
-            currentStored.activeKeyId
-        }
-        val updated = StoredGeminiKeys(keys = remaining, activeKeyId = nextActive)
-        apiKeyStore.save(updated)
-        _uiState.update {
-            it.copy(
-                savedKeys = updated.keys,
-                activeKeyId = updated.activeKey?.id,
-                keyFeedbackMessage = if (remaining.isEmpty()) "All saved keys removed." else null
-            )
-        }
-    }
-
-    fun clearKeyFeedback() {
-        _uiState.update { it.copy(keyFeedbackMessage = null) }
-    }
-
-    fun onFileSelected(payload: TimetableFilePayload) {
-        _uiState.update {
-            it.copy(
-                selectedFile = payload,
-                errorMessage = null,
+                failureDiagnostics = null,
                 successMessage = null
             )
         }
@@ -200,115 +211,131 @@ class TimetableImportViewModel(
 
     fun onFileLoadFailed(message: String) {
         _uiState.update {
-            it.copy(errorMessage = message, successMessage = null)
+            it.copy(
+                isPreparingFile = false,
+                errorMessage = message,
+                successMessage = null
+            )
         }
+    }
+
+    fun selectPdfPage(pageIndex: Int) {
+        val uri = _uiState.value.selectedUri ?: return
+        onUriSelected(uri, pdfPageIndex = pageIndex)
     }
 
     fun extractTimetable() {
         val current = _uiState.value
-        val file = current.selectedFile ?: run {
-            _uiState.update { it.copy(errorMessage = "Please select an image or PDF first.") }
+        if (current.isExtracting || current.isPreparingFile || current.isSaving) return
+
+        val prepared = current.preparedFile ?: run {
+            _uiState.update { it.copy(errorMessage = "Please select a timetable image or PDF first.") }
             return
         }
 
-        // Auto-save pasted key(s) so the user never has to paste them again in future tasks.
-        val storedForAttempt = if (current.apiKey.isNotBlank()) {
-            val outcome = persistPastedKeys(current.apiKey)
+        val config = current.providerConfig
+        if (config.apiKeyFor(config.primaryProvider).isBlank()) {
             _uiState.update {
                 it.copy(
-                    apiKey = "",
-                    savedKeys = outcome.stored.keys,
-                    activeKeyId = outcome.stored.activeKey?.id
+                    errorMessage = "No ${config.primaryProvider.displayName} API key saved. Open Settings to configure your API key."
                 )
             }
-            outcome.stored
-        } else {
-            currentStoredKeys()
-        }
-
-        val candidates = storedForAttempt.orderedForAttempt()
-        if (candidates.isEmpty()) {
-            _uiState.update { it.copy(errorMessage = "Please enter or save at least one Gemini API key.") }
             return
         }
 
-        viewModelScope.launch {
+        activeParseJob?.cancel()
+        activeParseJob = viewModelScope.launch {
             _uiState.update {
                 it.copy(
                     isExtracting = true,
                     errorMessage = null,
+                    failureDiagnostics = null,
                     successMessage = null,
-                    keyFeedbackMessage = null
+                    lastProviderUsed = null,
+                    lastModelUsed = null
                 )
             }
-            val keyErrors = mutableListOf<String>()
-            var winningKey: SavedGeminiApiKey? = null
-            var winningSlots: List<DraftTimetableSlot>? = null
-            var fatalValidationError: String? = null
 
-            for ((index, candidate) in candidates.withIndex()) {
-                try {
-                    // Only populates draftSlots in memory; never writes to Room here.
-                    val extracted = scannerService.extractTimetable(file = file, apiKey = candidate.key)
-                    winningSlots = extracted.map { slot ->
-                        DraftTimetableSlot(
-                            localId = nextDraftId++,
-                            subjectName = slot.subjectName,
-                            dayOfWeek = slot.dayOfWeek.coerceIn(1, 7),
-                            startTime = slot.startTime,
-                            endTime = slot.endTime
-                        )
-                    }
-                    winningKey = candidate
-                    if (index > 0) {
-                        val updated = storedForAttempt.copy(activeKeyId = candidate.id)
-                        apiKeyStore.save(updated)
-                    }
-                    break
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: IllegalArgumentException) {
-                    fatalValidationError = e.message ?: "Invalid timetable upload."
-                    break
-                } catch (e: Exception) {
-                    keyErrors += "${candidate.label}: ${e.message ?: "Request failed"}"
-                }
-            }
-
-            if (winningSlots != null && winningKey != null) {
-                val usedFallback = candidates.firstOrNull()?.id != winningKey.id
-                _uiState.update {
-                    it.copy(
-                        isExtracting = false,
-                        hasExtractedOnce = true,
-                        draftSlots = winningSlots,
-                        activeKeyId = winningKey.id,
-                        keyFeedbackMessage = if (usedFallback) {
-                            "Primary key failed; extracted using ${winningKey.label}."
-                        } else {
-                            it.keyFeedbackMessage
-                        },
-                        errorMessage = if (winningSlots.isEmpty()) {
-                            "No classes were detected in the uploaded timetable. You can add slots manually or try a clearer file."
-                        } else {
-                            null
+            try {
+                // Only stages draftSlots in memory; never writes to Room here.
+                when (val outcome = parserCoordinator.parse(prepared.preparedImage, config)) {
+                    is ParserOutcome.Success -> {
+                        val drafts = outcome.slots.map { slot ->
+                            DraftTimetableSlot(
+                                localId = nextDraftId++,
+                                subjectName = slot.subjectName,
+                                dayOfWeek = slot.dayOfWeek.coerceIn(1, 7),
+                                startTime = slot.startTime,
+                                endTime = slot.endTime
+                            )
                         }
-                    )
+                        _uiState.update {
+                            it.copy(
+                                isExtracting = false,
+                                hasExtractedOnce = true,
+                                draftSlots = drafts,
+                                lastProviderUsed = outcome.providerUsed,
+                                lastModelUsed = outcome.modelUsed,
+                                failureDiagnostics = null,
+                                errorMessage = if (drafts.isEmpty()) {
+                                    "No classes were detected in the uploaded timetable. You can add slots manually or try a clearer image."
+                                } else {
+                                    null
+                                }
+                            )
+                        }
+                    }
+
+                    is ParserOutcome.Failure -> {
+                        val groqRateOrOutage = outcome.attempts.any { attempt ->
+                            attempt.provider == ParserProviderId.GROQ &&
+                                (attempt.httpCode == 429 || attempt.httpCode == 503)
+                        }
+                        val suggestFallback = groqRateOrOutage &&
+                            config.openRouterApiKey.isBlank()
+
+                        _uiState.update {
+                            it.copy(
+                                isExtracting = false,
+                                failureDiagnostics = ParserFailureDiagnostics(
+                                    attempts = outcome.attempts,
+                                    suggestOpenRouterFallback = suggestFallback
+                                ),
+                                errorMessage = null
+                            )
+                        }
+                    }
                 }
-            } else {
-                val combinedError = fatalValidationError ?: if (keyErrors.size == 1) {
-                    keyErrors.first()
-                } else {
-                    "All ${keyErrors.size} saved Gemini API keys failed:\n" +
-                        keyErrors.joinToString("\n") { "• $it" }
-                }
+            } catch (e: CancellationException) {
                 _uiState.update {
                     it.copy(
                         isExtracting = false,
-                        errorMessage = combinedError
+                        errorMessage = "Timetable scan cancelled."
                     )
                 }
+                throw e
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isExtracting = false,
+                        errorMessage = e.message ?: "Unexpected error while parsing timetable."
+                    )
+                }
+            } finally {
+                activeParseJob = null
             }
+        }
+    }
+
+    fun cancelExtraction() {
+        val job = activeParseJob ?: return
+        job.cancel()
+        activeParseJob = null
+        _uiState.update {
+            it.copy(
+                isExtracting = false,
+                errorMessage = "Timetable scan cancelled."
+            )
         }
     }
 
@@ -350,6 +377,7 @@ class TimetableImportViewModel(
                     endTime = "10:00"
                 ),
                 errorMessage = null,
+                failureDiagnostics = null,
                 successMessage = null
             )
         }
@@ -360,7 +388,10 @@ class TimetableImportViewModel(
             it.copy(
                 draftSlots = emptyList(),
                 hasExtractedOnce = false,
-                errorMessage = null
+                lastProviderUsed = null,
+                lastModelUsed = null,
+                errorMessage = null,
+                failureDiagnostics = null
             )
         }
     }
@@ -397,6 +428,8 @@ class TimetableImportViewModel(
                         isSaving = false,
                         draftSlots = emptyList(),
                         hasExtractedOnce = false,
+                        lastProviderUsed = null,
+                        lastModelUsed = null,
                         successMessage = "Saved ${result.schedulesSaved} classes (${result.subjectsCreated} new subjects) to device."
                     )
                 }
@@ -425,88 +458,20 @@ class TimetableImportViewModel(
         }
     }
 
-    private fun loadOrSeedKeys(initialApiKey: String): StoredGeminiKeys {
-        val loaded = apiKeyStore.load()
-        if (loaded.keys.isNotEmpty() || initialApiKey.isBlank()) {
-            return loaded
-        }
-        val outcome = persistPastedKeys(initialApiKey, baseKeys = loaded)
-        return outcome.stored
-    }
-
-    private fun currentStoredKeys(): StoredGeminiKeys =
-        StoredGeminiKeys(
-            keys = _uiState.value.savedKeys,
-            activeKeyId = _uiState.value.activeKeyId
-        )
-
-    private data class SaveKeysOutcome(
-        val stored: StoredGeminiKeys,
-        val addedCount: Int
-    )
-
-    private fun persistPastedKeys(
-        rawInput: String,
-        customLabel: String = "",
-        baseKeys: StoredGeminiKeys = currentStoredKeys()
-    ): SaveKeysOutcome {
-        val tokens = parseGeminiApiKeys(rawInput)
-        if (tokens.isEmpty()) {
-            return SaveKeysOutcome(stored = baseKeys, addedCount = 0)
-        }
-
-        val mutableKeys = baseKeys.keys.toMutableList()
-        var nextIndex = mutableKeys.size + 1
-        var addedCount = 0
-        var firstTargetedId: String? = null
-        val trimmedLabel = customLabel.trim()
-
-        for (token in tokens) {
-            val existing = mutableKeys.firstOrNull { it.key == token }
-            if (existing != null) {
-                if (firstTargetedId == null) {
-                    firstTargetedId = existing.id
-                }
-                continue
-            }
-            val label = if (tokens.size == 1 && trimmedLabel.isNotEmpty()) {
-                trimmedLabel
-            } else {
-                "Key $nextIndex"
-            }
-            val entry = SavedGeminiApiKey(
-                id = UUID.randomUUID().toString(),
-                label = label,
-                key = token
-            )
-            mutableKeys += entry
-            nextIndex++
-            addedCount++
-            if (firstTargetedId == null) {
-                firstTargetedId = entry.id
-            }
-        }
-
-        val updated = StoredGeminiKeys(
-            keys = mutableKeys,
-            activeKeyId = firstTargetedId ?: baseKeys.activeKey?.id
-        )
-        apiKeyStore.save(updated)
-        return SaveKeysOutcome(stored = updated, addedCount = addedCount)
-    }
-
     class Factory(
-        private val scannerService: TimetableScannerService,
+        private val parserCoordinator: TimetableParserCoordinator,
         private val repository: AttendanceRepository,
-        private val apiKeyStore: ApiKeyStore = InMemoryApiKeyStore()
+        private val configStore: ProviderConfigStore,
+        private val filePreprocessor: TimetableFilePreprocessor? = null
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
             if (modelClass.isAssignableFrom(TimetableImportViewModel::class.java)) {
                 return TimetableImportViewModel(
-                    scannerService = scannerService,
+                    parserCoordinator = parserCoordinator,
                     repository = repository,
-                    apiKeyStore = apiKeyStore
+                    configStore = configStore,
+                    filePreprocessor = filePreprocessor
                 ) as T
             }
             throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")

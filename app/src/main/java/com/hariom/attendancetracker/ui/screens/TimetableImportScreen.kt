@@ -1,9 +1,9 @@
 package com.hariom.attendancetracker.ui.screens
 
-import android.content.Context
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.graphics.BitmapFactory
 import android.net.Uri
-import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
@@ -24,15 +24,14 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Key
-import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.UploadFile
-import androidx.compose.material.icons.filled.Visibility
-import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -55,7 +54,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -64,42 +62,33 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.hariom.attendancetracker.data.local.maskGeminiApiKey
-import com.hariom.attendancetracker.data.remote.TimetableFilePayload
+import com.hariom.attendancetracker.data.local.maskApiKey
+import com.hariom.attendancetracker.data.remote.ParserProviderId
+import com.hariom.attendancetracker.data.remote.PreparedTimetableFile
 import com.hariom.attendancetracker.ui.viewmodel.DraftTimetableSlot
+import com.hariom.attendancetracker.ui.viewmodel.ParserFailureDiagnostics
 import com.hariom.attendancetracker.ui.viewmodel.TimetableImportUiState
 import com.hariom.attendancetracker.ui.viewmodel.TimetableImportViewModel
 import java.time.DayOfWeek
 import java.time.format.TextStyle
 import java.util.Locale
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 @Composable
 fun TimetableImportScreen(
     viewModel: TimetableImportViewModel,
     onNavigateToSchedule: () -> Unit,
+    onOpenSettings: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-    val context = LocalContext.current
-    val coroutineScope = rememberCoroutineScope()
 
     val filePickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        coroutineScope.launch {
-            runCatching { readTimetableFile(context, uri) }
-                .onSuccess { payload -> viewModel.onFileSelected(payload) }
-                .onFailure { error ->
-                    viewModel.onFileLoadFailed(error.message ?: "Unable to read selected file.")
-                }
+        if (uri != null) {
+            viewModel.onUriSelected(uri)
         }
     }
 
@@ -114,12 +103,20 @@ fun TimetableImportScreen(
                 onPickFile = {
                     filePickerLauncher.launch(arrayOf("image/*", "application/pdf"))
                 },
-                onApiKeyChanged = viewModel::onApiKeyChanged,
-                onSaveKeysClick = { viewModel.savePastedApiKeys() },
-                onSelectSavedKey = viewModel::selectActiveApiKey,
-                onDeleteSavedKey = viewModel::deleteSavedApiKey,
-                onExtractClick = viewModel::extractTimetable
+                onSelectPdfPage = viewModel::selectPdfPage,
+                onOpenSettings = onOpenSettings,
+                onExtractClick = viewModel::extractTimetable,
+                onCancelClick = viewModel::cancelExtraction
             )
+        }
+
+        uiState.failureDiagnostics?.let { diagnostics ->
+            item {
+                ParserErrorDiagnosticsCard(
+                    diagnostics = diagnostics,
+                    onOpenSettings = onOpenSettings
+                )
+            }
         }
 
         uiState.errorMessage?.let { message ->
@@ -189,11 +186,19 @@ fun TimetableImportScreen(
                 ) {
                     Column(modifier = Modifier.padding(16.dp)) {
                         Text(
-                            text = "Review Extracted Timetable (${uiState.draftSlots.size} slots)",
+                            text = "Review & Edit Schedule (${uiState.draftSlots.size} slots)",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSecondaryContainer
                         )
+                        if (uiState.lastProviderUsed != null && uiState.lastModelUsed != null) {
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = "Parsed via ${uiState.lastProviderUsed!!.displayName} (${uiState.lastModelUsed})",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer
+                            )
+                        }
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
                             text = "Edit subject names, fix 24h times, or delete hallucinated slots. Nothing is saved to your device until you tap Confirm & Save to Device.",
@@ -264,13 +269,13 @@ fun TimetableImportScreen(
 private fun UploadTimetableCard(
     uiState: TimetableImportUiState,
     onPickFile: () -> Unit,
-    onApiKeyChanged: (String) -> Unit,
-    onSaveKeysClick: () -> Unit,
-    onSelectSavedKey: (String) -> Unit,
-    onDeleteSavedKey: (String) -> Unit,
-    onExtractClick: () -> Unit
+    onSelectPdfPage: (Int) -> Unit,
+    onOpenSettings: () -> Unit,
+    onExtractClick: () -> Unit,
+    onCancelClick: () -> Unit
 ) {
-    var showApiKey by remember { mutableStateOf(false) }
+    val primaryProvider = uiState.providerConfig.primaryProvider
+    val primaryKey = uiState.providerConfig.apiKeyFor(primaryProvider)
 
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(
@@ -278,29 +283,133 @@ private fun UploadTimetableCard(
             modifier = Modifier.padding(16.dp)
         ) {
             Text(
-                text = "Import Timetable with Gemini Vision",
+                text = "Import Timetable with AI Vision",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold
             )
             Text(
-                text = "Upload an image or PDF of your college timetable. Extracted classes are staged for review before saving.",
+                text = "Upload an image or PDF of your college timetable. Sharp screenshots are preserved without recompression; extracted classes go through Review & Edit before saving.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
-            uiState.selectedFile?.let { file ->
-                SelectedFilePreview(file = file)
+            // Active Provider Summary
+            Card(
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant
+                ),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier.padding(12.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "Primary: ${primaryProvider.displayName} (${primaryProvider.defaultModel})",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(onClick = onOpenSettings) {
+                            Icon(
+                                imageVector = Icons.Default.Settings,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Settings")
+                        }
+                    }
+
+                    if (primaryKey.isBlank()) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.WarningAmber,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "No ${primaryProvider.displayName} API key saved. Add one in Settings to scan.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
+                    } else {
+                        val fallbackLabel = if (primaryProvider != ParserProviderId.OPENROUTER && uiState.hasOpenRouterFallbackKey) {
+                            "Fallback: OpenRouter (${ParserProviderId.OPENROUTER.defaultModel})"
+                        } else if (primaryProvider != ParserProviderId.OPENROUTER) {
+                            "Fallback: None (add optional OpenRouter key in Settings)"
+                        } else {
+                            "No secondary fallback active"
+                        }
+                        Text(
+                            text = "Key: ${maskApiKey(primaryKey)} • $fallbackLabel",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+
+            if (uiState.isPreparingFile) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    CircularProgressIndicator(
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = "Preparing image/PDF...",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+            }
+
+            uiState.preparedFile?.let { file ->
+                PreparedFilePreview(file = file)
+
+                if (file.pdfPageCount > 1) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = "PDF Page (${file.selectedPdfPage + 1} of ${file.pdfPageCount})",
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            for (pageIdx in 0 until file.pdfPageCount) {
+                                FilterChip(
+                                    selected = pageIdx == file.selectedPdfPage,
+                                    onClick = { onSelectPdfPage(pageIdx) },
+                                    label = { Text("Page ${pageIdx + 1}") }
+                                )
+                            }
+                        }
+                    }
+                }
             }
 
             FilledTonalButton(
                 onClick = onPickFile,
-                enabled = !uiState.isExtracting && !uiState.isSaving,
+                enabled = !uiState.isPreparingFile && !uiState.isExtracting && !uiState.isSaving,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Icon(Icons.Default.UploadFile, contentDescription = null)
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    if (uiState.selectedFile == null) {
+                    if (uiState.preparedFile == null) {
                         "Choose Timetable Image or PDF"
                     } else {
                         "Change File"
@@ -308,115 +417,11 @@ private fun UploadTimetableCard(
                 )
             }
 
-            if (uiState.savedKeys.isNotEmpty()) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Key,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp),
-                            tint = MaterialTheme.colorScheme.primary
-                        )
-                        Text(
-                            text = "Saved Gemini Keys (${uiState.savedKeys.size})",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Medium
-                        )
-                    }
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        uiState.savedKeys.forEach { savedKey ->
-                            val isSelected = savedKey.id == uiState.activeSavedKey?.id
-                            FilterChip(
-                                selected = isSelected,
-                                onClick = { onSelectSavedKey(savedKey.id) },
-                                leadingIcon = if (isSelected) {
-                                    {
-                                        Icon(
-                                            imageVector = Icons.Default.Check,
-                                            contentDescription = "Active key",
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                    }
-                                } else {
-                                    null
-                                },
-                                trailingIcon = {
-                                    IconButton(
-                                        onClick = { onDeleteSavedKey(savedKey.id) },
-                                        modifier = Modifier.size(20.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.Close,
-                                            contentDescription = "Remove ${savedKey.label}",
-                                            modifier = Modifier.size(14.dp)
-                                        )
-                                    }
-                                },
-                                label = {
-                                    Text("${savedKey.label} (${maskGeminiApiKey(savedKey.key)})")
-                                }
-                            )
-                        }
-                    }
-                    Text(
-                        text = "Saved on device. If multiple keys are saved, extraction automatically falls back if one fails.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-
-            OutlinedTextField(
-                value = uiState.apiKey,
-                onValueChange = onApiKeyChanged,
-                label = {
-                    Text(
-                        if (uiState.savedKeys.isEmpty()) {
-                            "Gemini API Key(s)"
-                        } else {
-                            "Add More Gemini API Key(s)"
-                        }
-                    )
-                },
-                placeholder = { Text("Paste 1 or multiple keys (comma or newline separated)") },
-                maxLines = 3,
-                visualTransformation = if (showApiKey) {
-                    VisualTransformation.None
-                } else {
-                    PasswordVisualTransformation()
-                },
-                trailingIcon = {
-                    IconButton(onClick = { showApiKey = !showApiKey }) {
-                        Icon(
-                            imageVector = if (showApiKey) {
-                                Icons.Default.VisibilityOff
-                            } else {
-                                Icons.Default.Visibility
-                            },
-                            contentDescription = if (showApiKey) "Hide API key" else "Show API key"
-                        )
-                    }
-                },
-                modifier = Modifier.fillMaxWidth()
-            )
-
             Row(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                OutlinedButton(
-                    onClick = onSaveKeysClick,
-                    enabled = uiState.apiKey.isNotBlank() && !uiState.isExtracting && !uiState.isSaving
-                ) {
-                    Text("Save Key(s)")
-                }
                 Button(
                     onClick = onExtractClick,
                     enabled = uiState.canExtract,
@@ -433,27 +438,122 @@ private fun UploadTimetableCard(
                         Text("Extract Timetable")
                     }
                 }
-            }
 
-            uiState.keyFeedbackMessage?.let { feedback ->
-                Text(
-                    text = feedback,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.primary
-                )
+                if (uiState.isExtracting) {
+                    OutlinedButton(onClick = onCancelClick) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Cancel")
+                    }
+                }
             }
         }
     }
 }
 
 @Composable
-private fun SelectedFilePreview(file: TimetableFilePayload) {
-    val imageBitmap = remember(file) {
-        if (file.mimeType.startsWith("image/", ignoreCase = true)) {
-            BitmapFactory.decodeByteArray(file.bytes, 0, file.bytes.size)?.asImageBitmap()
-        } else {
-            null
+private fun ParserErrorDiagnosticsCard(
+    diagnostics: ParserFailureDiagnostics,
+    onOpenSettings: () -> Unit
+) {
+    val context = LocalContext.current
+    var copiedFeedback by remember(diagnostics) { mutableStateOf(false) }
+
+    Card(
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.errorContainer
+        ),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.padding(16.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.ErrorOutline,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onErrorContainer
+                )
+                Text(
+                    text = "Timetable Parsing Failed",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onErrorContainer
+                )
+            }
+
+            diagnostics.attempts.forEachIndexed { index, attempt ->
+                val statusLabel = attempt.httpCode?.let { "HTTP $it" } ?: attempt.errorType
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "${index + 1}. ${attempt.provider.displayName} (${attempt.model}) • $statusLabel",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onErrorContainer
+                    )
+                    Text(
+                        text = attempt.sanitizedMessage,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onErrorContainer
+                    )
+                }
+            }
+
+            if (diagnostics.suggestOpenRouterFallback) {
+                Text(
+                    text = "Tip: Groq returned rate-limit/service unavailability and no OpenRouter fallback key is configured. Add an optional OpenRouter API key in Settings for automatic free fallback.",
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onErrorContainer
+                )
+            }
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                OutlinedButton(
+                    onClick = {
+                        val clipboard = context.getSystemService(ClipboardManager::class.java)
+                        clipboard?.setPrimaryClip(
+                            ClipData.newPlainText(
+                                "Timetable Error Details",
+                                diagnostics.formatForClipboard()
+                            )
+                        )
+                        copiedFeedback = true
+                    }
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.ContentCopy,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(if (copiedFeedback) "Copied" else "Copy Error Details")
+                }
+
+                TextButton(onClick = onOpenSettings) {
+                    Text("Open Settings")
+                }
+            }
         }
+    }
+}
+
+@Composable
+private fun PreparedFilePreview(file: PreparedTimetableFile) {
+    val prepared = file.preparedImage
+    val imageBitmap = remember(prepared) {
+        BitmapFactory.decodeByteArray(prepared.bytes, 0, prepared.bytes.size)?.asImageBitmap()
     }
 
     Card(
@@ -476,13 +576,6 @@ private fun SelectedFilePreview(file: TimetableFilePayload) {
                         .size(64.dp)
                         .clip(MaterialTheme.shapes.small)
                 )
-            } else {
-                Icon(
-                    imageVector = Icons.Default.PictureAsPdf,
-                    contentDescription = "PDF Document",
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(48.dp)
-                )
             }
 
             Column(modifier = Modifier.weight(1f)) {
@@ -492,7 +585,7 @@ private fun SelectedFilePreview(file: TimetableFilePayload) {
                     fontWeight = FontWeight.Medium
                 )
                 Text(
-                    text = "${file.mimeType} • ${formatFileSize(file.bytes.size)}",
+                    text = "${prepared.width}×${prepared.height} px • ${prepared.mimeType} • ${formatFileSize(prepared.bytes.size)}",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -615,41 +708,6 @@ private fun EditableDraftSlotCard(
         }
     }
 }
-
-private suspend fun readTimetableFile(context: Context, uri: Uri): TimetableFilePayload =
-    withContext(Dispatchers.IO) {
-        val resolver = context.contentResolver
-        val displayName = resolver.query(
-            uri,
-            arrayOf(OpenableColumns.DISPLAY_NAME),
-            null,
-            null,
-            null
-        )?.use { cursor ->
-            if (cursor.moveToFirst()) {
-                val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                if (index >= 0) cursor.getString(index) else null
-            } else {
-                null
-            }
-        } ?: uri.lastPathSegment ?: "timetable"
-
-        val mimeType = resolver.getType(uri) ?: when {
-            displayName.endsWith(".pdf", ignoreCase = true) -> "application/pdf"
-            displayName.endsWith(".png", ignoreCase = true) -> "image/png"
-            displayName.endsWith(".webp", ignoreCase = true) -> "image/webp"
-            else -> "image/jpeg"
-        }
-
-        val bytes = resolver.openInputStream(uri)?.use { it.readBytes() }
-            ?: error("Could not open the selected file.")
-
-        TimetableFilePayload(
-            displayName = displayName,
-            mimeType = mimeType,
-            bytes = bytes
-        )
-    }
 
 private fun formatFileSize(bytes: Int): String = when {
     bytes >= 1024 * 1024 -> String.format(Locale.US, "%.1f MB", bytes / (1024f * 1024f))

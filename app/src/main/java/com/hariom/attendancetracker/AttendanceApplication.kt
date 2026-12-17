@@ -1,12 +1,13 @@
 package com.hariom.attendancetracker
 
 import android.app.Application
-import com.hariom.attendancetracker.data.local.ApiKeyStore
 import com.hariom.attendancetracker.data.local.AttendanceDatabase
 import com.hariom.attendancetracker.data.local.AttendanceStatus
-import com.hariom.attendancetracker.data.local.SharedPrefsApiKeyStore
-import com.hariom.attendancetracker.data.remote.GeminiTimetableScannerService
-import com.hariom.attendancetracker.data.remote.TimetableScannerService
+import com.hariom.attendancetracker.data.local.EncryptedProviderConfigStore
+import com.hariom.attendancetracker.data.local.ProviderConfigStore
+import com.hariom.attendancetracker.data.remote.AndroidTimetableFilePreprocessor
+import com.hariom.attendancetracker.data.remote.TimetableFilePreprocessor
+import com.hariom.attendancetracker.data.remote.TimetableParserCoordinator
 import com.hariom.attendancetracker.data.repository.AttendanceRepository
 import com.hariom.attendancetracker.data.repository.RoomAttendanceRepository
 import com.hariom.attendancetracker.notifications.AttendanceNotificationHelper
@@ -56,15 +57,16 @@ class AttendanceApplication : Application() {
         )
     }
 
-    val timetableScannerService: TimetableScannerService by lazy {
-        GeminiTimetableScannerService()
+    val parserCoordinator: TimetableParserCoordinator by lazy {
+        TimetableParserCoordinator.default()
     }
 
-    val apiKeyStore: ApiKeyStore by lazy {
-        SharedPrefsApiKeyStore(
-            context = this,
-            defaultSeedKey = BuildConfig.GEMINI_API_KEY
-        )
+    val timetableFilePreprocessor: TimetableFilePreprocessor by lazy {
+        AndroidTimetableFilePreprocessor(this)
+    }
+
+    val providerConfigStore: ProviderConfigStore by lazy {
+        EncryptedProviderConfigStore(context = this)
     }
 
     override fun onCreate() {

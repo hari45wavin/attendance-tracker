@@ -4,16 +4,25 @@ import com.hariom.attendancetracker.data.backup.BackupPayload
 import com.hariom.attendancetracker.data.backup.ValidatedBackupData
 import com.hariom.attendancetracker.data.local.AttendanceLog
 import com.hariom.attendancetracker.data.local.AttendanceStatus
-import com.hariom.attendancetracker.data.local.InMemoryApiKeyStore
+import com.hariom.attendancetracker.data.local.InMemoryProviderConfigStore
+import com.hariom.attendancetracker.data.local.ProviderSettingsConfig
 import com.hariom.attendancetracker.data.local.Subject
 import com.hariom.attendancetracker.data.local.WeeklySchedule
-import com.hariom.attendancetracker.data.remote.ExtractedClassSlot
-import com.hariom.attendancetracker.data.remote.TimetableFilePayload
-import com.hariom.attendancetracker.data.remote.TimetableScannerService
+import com.hariom.attendancetracker.data.remote.GroqTimetableParserProvider
+import com.hariom.attendancetracker.data.remote.OpenRouterTimetableParserProvider
+import com.hariom.attendancetracker.data.remote.ParserOutcome
+import com.hariom.attendancetracker.data.remote.ParserProviderId
+import com.hariom.attendancetracker.data.remote.PreparedImage
+import com.hariom.attendancetracker.data.remote.PreparedTimetableFile
+import com.hariom.attendancetracker.data.remote.TimetableHttpResponse
+import com.hariom.attendancetracker.data.remote.TimetableHttpTransport
+import com.hariom.attendancetracker.data.remote.TimetableParserCoordinator
+import com.hariom.attendancetracker.data.remote.TimetableParserProvider
+import com.hariom.attendancetracker.data.remote.ParsedClassSlot
 import com.hariom.attendancetracker.data.repository.AttendanceRepository
 import com.hariom.attendancetracker.data.repository.ImportSaveResult
 import com.hariom.attendancetracker.data.repository.ImportedTimetableEntry
-import java.io.IOException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -21,12 +30,14 @@ import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -35,6 +46,17 @@ import org.junit.Test
 class TimetableImportViewModelTest {
 
     private val testDispatcher = StandardTestDispatcher()
+
+    private val samplePreparedFile = PreparedTimetableFile(
+        displayName = "tt.png",
+        sourceMimeType = "image/png",
+        preparedImage = PreparedImage(
+            bytes = byteArrayOf(1, 2, 3),
+            mimeType = "image/png",
+            width = 1080,
+            height = 1920
+        )
+    )
 
     @Before
     fun setup() {
@@ -48,25 +70,39 @@ class TimetableImportViewModelTest {
 
     @Test
     fun extractTimetable_stagesDraftWithoutSavingUntilConfirmed() = runTest(testDispatcher) {
-        val fakeScanner = object : TimetableScannerService {
-            override suspend fun extractTimetable(
-                file: TimetableFilePayload,
-                apiKey: String
-            ): List<ExtractedClassSlot> = listOf(
-                ExtractedClassSlot("Data Structures", 1, "09:00", "10:00"),
-                ExtractedClassSlot("Lunch Hallucination", 1, "12:00", "13:00")
-            )
-        }
+        val fakeCoordinator = TimetableParserCoordinator(
+            providers = listOf(
+                object : TimetableParserProvider {
+                    override val id: ParserProviderId = ParserProviderId.GROQ
+                    override suspend fun parseTimetable(
+                        image: PreparedImage,
+                        apiKey: String
+                    ): ParserOutcome = ParserOutcome.Success(
+                        slots = listOf(
+                            ParsedClassSlot("Data Structures", 1, "09:00", "10:00"),
+                            ParsedClassSlot("Lunch Hallucination", 1, "12:00", "13:00")
+                        ),
+                        providerUsed = ParserProviderId.GROQ,
+                        modelUsed = ParserProviderId.GROQ.defaultModel
+                    )
+                }
+            ),
+            delayMs = {}
+        )
         val recordingRepo = RecordingAttendanceRepository()
+        val store = InMemoryProviderConfigStore(
+            ProviderSettingsConfig(
+                primaryProvider = ParserProviderId.GROQ,
+                groqApiKey = "gsk_test"
+            )
+        )
         val viewModel = TimetableImportViewModel(
-            scannerService = fakeScanner,
+            parserCoordinator = fakeCoordinator,
             repository = recordingRepo,
-            initialApiKey = "gemini-key"
+            configStore = store
         )
 
-        viewModel.onFileSelected(
-            TimetableFilePayload("tt.png", "image/png", byteArrayOf(1, 2, 3))
-        )
+        viewModel.onFilePrepared(samplePreparedFile)
         viewModel.extractTimetable()
         advanceUntilIdle()
 
@@ -74,6 +110,7 @@ class TimetableImportViewModelTest {
         assertEquals(0, recordingRepo.savedBatches.size)
         val staged = viewModel.uiState.value.draftSlots
         assertEquals(2, staged.size)
+        assertEquals(ParserProviderId.GROQ, viewModel.uiState.value.lastProviderUsed)
 
         // User edits first class, fixes times, and deletes hallucinated second slot
         val firstId = staged[0].localId
@@ -105,24 +142,32 @@ class TimetableImportViewModelTest {
 
     @Test
     fun confirmAndSaveToDevice_blocksInvalid24hTimes() = runTest(testDispatcher) {
-        val fakeScanner = object : TimetableScannerService {
-            override suspend fun extractTimetable(
-                file: TimetableFilePayload,
-                apiKey: String
-            ): List<ExtractedClassSlot> = listOf(
-                ExtractedClassSlot("Physics", 4, "14:00", "13:00")
-            )
-        }
+        val fakeCoordinator = TimetableParserCoordinator(
+            providers = listOf(
+                object : TimetableParserProvider {
+                    override val id: ParserProviderId = ParserProviderId.GROQ
+                    override suspend fun parseTimetable(
+                        image: PreparedImage,
+                        apiKey: String
+                    ): ParserOutcome = ParserOutcome.Success(
+                        slots = listOf(ParsedClassSlot("Physics", 4, "14:00", "13:00")),
+                        providerUsed = ParserProviderId.GROQ,
+                        modelUsed = ParserProviderId.GROQ.defaultModel
+                    )
+                }
+            ),
+            delayMs = {}
+        )
         val recordingRepo = RecordingAttendanceRepository()
         val viewModel = TimetableImportViewModel(
-            scannerService = fakeScanner,
+            parserCoordinator = fakeCoordinator,
             repository = recordingRepo,
-            initialApiKey = "gemini-key"
+            configStore = InMemoryProviderConfigStore(
+                ProviderSettingsConfig(groqApiKey = "gsk_test")
+            )
         )
 
-        viewModel.onFileSelected(
-            TimetableFilePayload("tt.pdf", "application/pdf", byteArrayOf(1, 2, 3))
-        )
+        viewModel.onFilePrepared(samplePreparedFile)
         viewModel.extractTimetable()
         advanceUntilIdle()
 
@@ -135,87 +180,82 @@ class TimetableImportViewModelTest {
     }
 
     @Test
-    fun multipleApiKeys_persistAcrossLaunchesAndFallbackOnFailure() = runTest(testDispatcher) {
-        val attemptedKeys = mutableListOf<String>()
-        val fakeScanner = object : TimetableScannerService {
-            override suspend fun extractTimetable(
-                file: TimetableFilePayload,
-                apiKey: String
-            ): List<ExtractedClassSlot> {
-                attemptedKeys += apiKey
-                if (apiKey == "key-one") {
-                    throw IOException("HTTP 429 quota exceeded")
-                }
-                return listOf(ExtractedClassSlot("Maths", 1, "09:00", "10:00"))
-            }
+    fun groq429WithoutOpenRouterKey_populatesDiagnosticsWithFallbackHint() = runTest(testDispatcher) {
+        val transport = TimetableHttpTransport { _, _, _ ->
+            TimetableHttpResponse(429, """{"error":{"message":"Rate limit exceeded for gsk_private"}}""")
         }
-        val sharedStore = InMemoryApiKeyStore()
-        val recordingRepo = RecordingAttendanceRepository()
-
-        val firstSessionVm = TimetableImportViewModel(
-            scannerService = fakeScanner,
-            repository = recordingRepo,
-            initialApiKey = "",
-            apiKeyStore = sharedStore
+        val coordinator = TimetableParserCoordinator(
+            providers = listOf(
+                GroqTimetableParserProvider(transport = transport),
+                OpenRouterTimetableParserProvider(transport = transport)
+            ),
+            delayMs = {}
         )
-        assertTrue(firstSessionVm.savePastedApiKeys("key-one, key-two\nkey-three"))
-        assertEquals(3, firstSessionVm.uiState.value.savedKeys.size)
-
-        // Simulate reopening the app with a brand-new ViewModel reading the same store
-        val reopenedVm = TimetableImportViewModel(
-            scannerService = fakeScanner,
-            repository = recordingRepo,
-            initialApiKey = "",
-            apiKeyStore = sharedStore
+        val viewModel = TimetableImportViewModel(
+            parserCoordinator = coordinator,
+            repository = RecordingAttendanceRepository(),
+            configStore = InMemoryProviderConfigStore(
+                ProviderSettingsConfig(
+                    primaryProvider = ParserProviderId.GROQ,
+                    groqApiKey = "gsk_private",
+                    openRouterApiKey = ""
+                )
+            )
         )
-        assertEquals(3, reopenedVm.uiState.value.savedKeys.size)
-        assertEquals("key-one", reopenedVm.uiState.value.activeSavedKey?.key)
 
-        reopenedVm.onFileSelected(
-            TimetableFilePayload("tt.png", "image/png", byteArrayOf(1, 2, 3))
-        )
-        assertTrue(reopenedVm.uiState.value.canExtract)
-        reopenedVm.extractTimetable()
+        viewModel.onFilePrepared(samplePreparedFile)
+        viewModel.extractTimetable()
         advanceUntilIdle()
 
-        assertEquals(listOf("key-one", "key-two"), attemptedKeys)
-        assertEquals(1, reopenedVm.uiState.value.draftSlots.size)
-        assertEquals("key-two", reopenedVm.uiState.value.activeSavedKey?.key)
-
-        // Deleting key-two falls back cleanly to another remaining key
-        val keyTwoId = reopenedVm.uiState.value.savedKeys.first { it.key == "key-two" }.id
-        reopenedVm.deleteSavedApiKey(keyTwoId)
-        assertEquals(2, reopenedVm.uiState.value.savedKeys.size)
+        val diagnostics = viewModel.uiState.value.failureDiagnostics
+        assertNotNull(diagnostics)
+        assertTrue(diagnostics!!.suggestOpenRouterFallback)
+        assertEquals(429, diagnostics.attempts.first().httpCode)
+        val clipboardText = diagnostics.formatForClipboard()
+        assertFalse(clipboardText.contains("gsk_private"))
+        assertTrue(clipboardText.contains("HTTP 429"))
     }
 
     @Test
-    fun extractTimetable_autoSavesSinglePastedKeyForFutureTasks() = runTest(testDispatcher) {
-        val fakeScanner = object : TimetableScannerService {
-            override suspend fun extractTimetable(
-                file: TimetableFilePayload,
-                apiKey: String
-            ): List<ExtractedClassSlot> = listOf(
-                ExtractedClassSlot("Chemistry", 3, "11:00", "12:00")
+    fun cancelExtraction_unlocksUiAndCancelsInFlightRequest() = runTest(testDispatcher) {
+        val gate = CompletableDeferred<Unit>()
+        val coordinator = TimetableParserCoordinator(
+            providers = listOf(
+                object : TimetableParserProvider {
+                    override val id: ParserProviderId = ParserProviderId.GROQ
+                    override suspend fun parseTimetable(
+                        image: PreparedImage,
+                        apiKey: String
+                    ): ParserOutcome {
+                        gate.await()
+                        return ParserOutcome.Success(emptyList(), ParserProviderId.GROQ, "qwen/qwen3.8-27b")
+                    }
+                }
+            ),
+            delayMs = {}
+        )
+
+        val viewModel = TimetableImportViewModel(
+            parserCoordinator = coordinator,
+            repository = RecordingAttendanceRepository(),
+            configStore = InMemoryProviderConfigStore(
+                ProviderSettingsConfig(groqApiKey = "gsk_test")
             )
-        }
-        val sharedStore = InMemoryApiKeyStore()
-        val recordingRepo = RecordingAttendanceRepository()
-
-        val firstVm = TimetableImportViewModel(
-            scannerService = fakeScanner,
-            repository = recordingRepo,
-            initialApiKey = "",
-            apiKeyStore = sharedStore
         )
-        firstVm.onFileSelected(
-            TimetableFilePayload("tt.png", "image/png", byteArrayOf(1, 2, 3))
-        )
-        firstVm.onApiKeyChanged("pasted-once-key")
-        firstVm.extractTimetable()
-        advanceUntilIdle()
 
-        assertEquals(1, sharedStore.load().keys.size)
-        assertEquals("pasted-once-key", sharedStore.load().activeKey?.key)
+        viewModel.onFilePrepared(samplePreparedFile)
+        viewModel.extractTimetable()
+        runCurrent()
+
+        assertTrue(viewModel.uiState.value.isExtracting)
+        assertFalse(viewModel.uiState.value.canExtract)
+
+        viewModel.cancelExtraction()
+        runCurrent()
+
+        assertFalse(viewModel.uiState.value.isExtracting)
+        assertTrue(viewModel.uiState.value.canExtract)
+        assertNull(viewModel.uiState.value.failureDiagnostics)
     }
 
     private class RecordingAttendanceRepository : AttendanceRepository {

@@ -343,7 +343,8 @@ fun AttendanceScreen(
                 )
                     AttendanceTab.IMPORT -> TimetableImportScreen(
                         viewModel = importViewModel,
-                        onNavigateToSchedule = { selectedTab = AttendanceTab.SCHEDULE }
+                        onNavigateToSchedule = { selectedTab = AttendanceTab.SCHEDULE },
+                        onOpenSettings = { showSettingsDialog = true }
                     )
                 }
             }
@@ -441,11 +442,7 @@ fun AttendanceScreen(
             onRequestNotificationPermission = requestNotificationPermission,
             onRequestExactAlarmPermission = requestExactAlarmPermission,
             onOpenBatteryOptimizationSettings = openBatteryOptimizationSettings,
-            onSaveApiKeys = { rawKeys, label ->
-                importViewModel.savePastedApiKeys(rawInput = rawKeys, customLabel = label)
-            },
-            onSelectSavedKey = importViewModel::selectActiveApiKey,
-            onDeleteSavedKey = importViewModel::deleteSavedApiKey,
+            onSaveProviderSettings = importViewModel::updateProviderSettings,
             onExportBackupJson = {
                 viewModel.exportBackupJson(appVersion = BuildConfig.VERSION_NAME)
             },
@@ -457,7 +454,7 @@ fun AttendanceScreen(
                 }
             },
             onDismiss = {
-                importViewModel.clearKeyFeedback()
+                importViewModel.clearSettingsFeedback()
                 showSettingsDialog = false
             }
         )

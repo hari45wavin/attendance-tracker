@@ -20,9 +20,10 @@ class MainActivity : ComponentActivity() {
 
     private val importViewModel: TimetableImportViewModel by viewModels {
         TimetableImportViewModel.Factory(
-            scannerService = app.timetableScannerService,
+            parserCoordinator = app.parserCoordinator,
             repository = app.repository,
-            apiKeyStore = app.apiKeyStore
+            configStore = app.providerConfigStore,
+            filePreprocessor = app.timetableFilePreprocessor
         )
     }
 
