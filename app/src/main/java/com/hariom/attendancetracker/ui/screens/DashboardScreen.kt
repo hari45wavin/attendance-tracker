@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Alarm
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
@@ -27,6 +28,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -68,6 +70,7 @@ fun DashboardScreen(
     onDeleteLog: (AttendanceLogUiModel) -> Unit,
     onUpdateSubject: (Subject, String, Int, Int, Int, Int) -> Unit,
     onDeleteSubject: (Subject) -> Unit,
+    onAddExtraClass: () -> Unit,
     onOpenImport: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -108,17 +111,31 @@ fun DashboardScreen(
                     .fillMaxWidth()
                     .padding(top = 4.dp)
             ) {
-                Text(
-                    text = "Today's Classes",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold
-                )
-                if (uiState.todayDayLabel.isNotBlank()) {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "${uiState.todayDayLabel} • ${uiState.todayDate}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        text = "Today's Classes",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold
                     )
+                    if (uiState.todayDayLabel.isNotBlank()) {
+                        Text(
+                            text = "${uiState.todayDayLabel} • ${uiState.todayDate}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                FilledTonalButton(
+                    onClick = onAddExtraClass,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Add,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Extra Class")
                 }
             }
         }
@@ -412,11 +429,19 @@ private fun TodayClassCard(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = item.subjectName,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = item.subjectName,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        if (item.isExtra) {
+                            ExtraClassBadge()
+                        }
+                    }
                     Text(
                         text = "${item.startTime} - ${item.endTime}",
                         style = MaterialTheme.typography.bodySmall,
@@ -633,6 +658,10 @@ private fun DashboardSubjectCard(
                                 style = MaterialTheme.typography.bodySmall,
                                 modifier = Modifier.weight(1f)
                             )
+                            if (logItem.log.isExtra) {
+                                ExtraClassBadge()
+                                Spacer(modifier = Modifier.width(6.dp))
+                            }
                             StatusBadge(status = logItem.log.status)
                             Spacer(modifier = Modifier.width(6.dp))
                             Icon(
@@ -667,11 +696,19 @@ private fun PastLogCard(
                 .padding(16.dp)
         ) {
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = item.subjectName,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = item.subjectName,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    if (item.log.isExtra) {
+                        ExtraClassBadge()
+                    }
+                }
                 Text(
                     text = "${item.log.date} • ${item.log.startTime} - ${item.log.endTime}",
                     style = MaterialTheme.typography.bodySmall,

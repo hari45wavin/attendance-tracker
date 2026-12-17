@@ -4,9 +4,11 @@ import com.hariom.attendancetracker.data.local.WeeklySchedule
 import java.time.ZoneId
 import java.time.ZonedDateTime
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ClassAlarmTimeCalculatorTest {
@@ -96,5 +98,26 @@ class ClassAlarmTimeCalculatorTest {
         assertNotEquals(id1, id2)
         assertNotEquals(id1, id3)
         assertNotEquals(id2, id3)
+    }
+
+    @Test
+    fun timeRangeValidationAndOverlap_handlesAdjacentAndConflictingSlots() {
+        assertTrue(ClassAlarmTimeCalculator.isValidTimeRange("09:00", "10:00"))
+        assertFalse(ClassAlarmTimeCalculator.isValidTimeRange("10:00", "10:00"))
+        assertFalse(ClassAlarmTimeCalculator.isValidTimeRange("11:00", "10:00"))
+
+        // Adjacent slots (09:00-10:00 and 10:00-11:00) must not overlap
+        assertFalse(ClassAlarmTimeCalculator.doTimeRangesOverlap("09:00", "10:00", "10:00", "11:00"))
+        // Overlapping slots (09:00-10:00 and 09:30-10:30) must be detected
+        assertTrue(ClassAlarmTimeCalculator.doTimeRangesOverlap("09:00", "10:00", "09:30", "10:30"))
+    }
+
+    @Test
+    fun computeExtraClassTriggerMillis_returnsFutureOnly() {
+        val now = ZonedDateTime.of(2026, 12, 17, 14, 0, 0, 0, utc)
+        assertNull(ClassAlarmTimeCalculator.computeExtraClassTriggerMillis("2026-12-17", "14:00", now))
+        assertNull(ClassAlarmTimeCalculator.computeExtraClassTriggerMillis("2026-12-17", "13:30", now))
+        val expected = ZonedDateTime.of(2026, 12, 17, 16, 30, 0, 0, utc).toInstant().toEpochMilli()
+        assertEquals(expected, ClassAlarmTimeCalculator.computeExtraClassTriggerMillis("2026-12-17", "16:30", now))
     }
 }

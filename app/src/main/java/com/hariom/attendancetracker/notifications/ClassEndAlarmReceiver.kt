@@ -21,6 +21,7 @@ class ClassEndAlarmReceiver : BroadcastReceiver() {
         if (intent.action != ACTION_CLASS_ENDED) return
 
         val scheduleId = intent.getLongExtra(EXTRA_SCHEDULE_ID, -1L)
+        val logId = intent.getLongExtra(EXTRA_LOG_ID, -1L)
         val subjectId = intent.getLongExtra(EXTRA_SUBJECT_ID, -1L)
         val classDate = intent.getStringExtra(EXTRA_CLASS_DATE) ?: return
         val startTime = intent.getStringExtra(EXTRA_START_TIME) ?: return
@@ -34,7 +35,11 @@ class ClassEndAlarmReceiver : BroadcastReceiver() {
             try {
                 val subject = app.database.subjectDao().getSubjectById(subjectId)
                 if (subject != null) {
-                    val existingLog = app.database.attendanceLogDao().findLogForSlot(
+                    val existingLog = (if (logId > 0L) {
+                        app.database.attendanceLogDao().getLogById(logId)
+                    } else {
+                        null
+                    }) ?: app.database.attendanceLogDao().findLogForSlot(
                         subjectId = subjectId,
                         date = classDate,
                         startTime = startTime,
@@ -76,6 +81,7 @@ class ClassEndAlarmReceiver : BroadcastReceiver() {
     companion object {
         const val ACTION_CLASS_ENDED = "com.hariom.attendancetracker.ACTION_CLASS_ENDED"
         const val EXTRA_SCHEDULE_ID = "extra_schedule_id"
+        const val EXTRA_LOG_ID = "extra_log_id"
         const val EXTRA_SUBJECT_ID = "extra_subject_id"
         const val EXTRA_CLASS_DATE = "extra_class_date"
         const val EXTRA_START_TIME = "extra_start_time"

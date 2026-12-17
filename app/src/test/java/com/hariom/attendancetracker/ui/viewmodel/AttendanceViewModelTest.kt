@@ -10,6 +10,8 @@ import com.hariom.attendancetracker.data.repository.ImportedTimetableEntry
 import com.hariom.attendancetracker.domain.AttendanceCalculator
 import com.hariom.attendancetracker.notifications.AlarmSyncResult
 import com.hariom.attendancetracker.notifications.DebugClassAlarmResult
+import com.hariom.attendancetracker.notifications.DebugSlotEditTestResult
+import com.hariom.attendancetracker.notifications.ExtraClassAlarmResult
 import com.hariom.attendancetracker.notifications.TimetableAlarmScheduler
 import java.time.LocalDate
 import kotlinx.coroutines.Dispatchers
@@ -182,10 +184,20 @@ class AttendanceViewModelTest {
         )
         val scheduledCalls = mutableListOf<Pair<Long, Long>>()
         val fakeScheduler = object : TimetableAlarmScheduler {
-            override suspend fun syncAllClassAlarms(): AlarmSyncResult =
+            override suspend fun syncAllClassAlarms(allowInexactFallback: Boolean): AlarmSyncResult =
                 AlarmSyncResult(scheduledCount = 0, missingExactAlarmPermission = false)
 
             override suspend fun scheduleNextOccurrenceForSchedule(scheduleId: Long): Boolean = true
+
+            override suspend fun rescheduleSlot(schedule: WeeklySchedule): AlarmSyncResult =
+                AlarmSyncResult(scheduledCount = 1, missingExactAlarmPermission = false)
+
+            override suspend fun cancelSlotAlarm(scheduleId: Long) = Unit
+
+            override suspend fun scheduleExtraClassAlarm(log: AttendanceLog): ExtraClassAlarmResult =
+                ExtraClassAlarmResult(scheduled = true, missingExactAlarmPermission = false)
+
+            override suspend fun cancelExtraClassAlarm(logId: Long) = Unit
 
             override suspend fun scheduleDummyClassEndingIn(
                 subjectId: Long,
@@ -199,6 +211,14 @@ class AttendanceViewModelTest {
                     endTimeLabel = "04:30:10"
                 )
             }
+
+            override suspend fun runSlotEditOverrideTest(subjectId: Long): DebugSlotEditTestResult =
+                DebugSlotEditTestResult(
+                    scheduled = true,
+                    usedExactAlarm = true,
+                    cancelledOldTimeLabel = "04:30:03",
+                    newEndTimeLabel = "04:30:10"
+                )
         }
 
         val firstResult = viewModel.scheduleDebugDummyClass(fakeScheduler)
@@ -259,6 +279,67 @@ class AttendanceViewModelTest {
         assertEquals(70.0, dbUi.attendancePercentage!!, 0.001)
         assertEquals(AttendanceCalculator.Status.NeedToAttend(2), dbUi.status)
         assertEquals("Attend next 2", dbUi.statusReadout)
+
+        collectJob.cancel()
+    }
+
+    @Test
+    fun updateScheduleAndAddExtraClass_preserveScheduleAndMarkExtraTag() = runTest(testDispatcher) {
+        val repository = FakeAttendanceRepository()
+        val thursday = LocalDate.of(2026, 12, 17)
+        val viewModel = AttendanceViewModel(
+            repository = repository,
+            todayProvider = { thursday }
+        )
+        val collectJob = viewModel.uiState.launchIn(backgroundScope)
+
+        viewModel.addSubject("Maths", targetPercentage = 75f)
+        viewModel.addSubject("Physics", targetPercentage = 75f)
+        advanceUntilIdle()
+
+        val mathsId = viewModel.uiState.value.subjects.first { it.subject.name == "Maths" }.subject.id
+        val physicsId = viewModel.uiState.value.subjects.first { it.subject.name == "Physics" }.subject.id
+
+        viewModel.addSchedule(dayOfWeek = 4, subjectId = mathsId, startTime = "09:00", endTime = "10:00")
+        advanceUntilIdle()
+
+        val slot = viewModel.uiState.value.schedules.single().schedule
+        viewModel.updateSchedule(
+            schedule = slot,
+            dayOfWeek = 4,
+            subjectId = physicsId,
+            startTime = "10:30",
+            endTime = "11:30"
+        )
+        advanceUntilIdle()
+
+        val updatedSlot = viewModel.uiState.value.schedules.single()
+        assertEquals(slot.id, updatedSlot.schedule.id)
+        assertEquals(physicsId, updatedSlot.schedule.subjectId)
+        assertEquals("10:30", updatedSlot.schedule.startTime)
+        assertEquals("11:30", updatedSlot.schedule.endTime)
+
+        // Add one-off extra class without touching WeeklySchedule
+        viewModel.addExtraClass(
+            subjectId = mathsId,
+            date = "2026-12-17",
+            startTime = "14:00",
+            endTime = "15:00",
+            status = AttendanceStatus.PENDING
+        )
+        advanceUntilIdle()
+
+        assertEquals(1, viewModel.uiState.value.schedules.size)
+        val extraLog = viewModel.uiState.value.logs.single().log
+        assertTrue(extraLog.isExtra)
+        assertEquals(null, extraLog.scheduleSlotId)
+
+        val extraToday = viewModel.uiState.value.todayClasses.first { it.logId == extraLog.id }
+        assertTrue(extraToday.isExtra)
+        assertEquals("Maths", extraToday.subjectName)
+
+        val scheduledToday = viewModel.uiState.value.todayClasses.first { it.scheduleId == slot.id }
+        assertFalse(scheduledToday.isExtra)
 
         collectJob.cancel()
     }
@@ -325,6 +406,10 @@ class AttendanceViewModelTest {
                 endTime = endTime
             )
             return id
+        }
+
+        override suspend fun updateSchedule(schedule: WeeklySchedule) {
+            schedules.value = schedules.value.map { if (it.id == schedule.id) schedule else it }
         }
 
         override suspend fun deleteSchedule(schedule: WeeklySchedule) {

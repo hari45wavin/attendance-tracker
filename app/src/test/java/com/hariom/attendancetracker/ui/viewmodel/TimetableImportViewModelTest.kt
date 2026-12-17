@@ -239,6 +239,7 @@ class TimetableImportViewModelTest {
             startTime: String,
             endTime: String
         ): Long = 1L
+        override suspend fun updateSchedule(schedule: WeeklySchedule) = Unit
         override suspend fun deleteSchedule(schedule: WeeklySchedule) = Unit
         override suspend fun recordAttendance(
             subjectId: Long,

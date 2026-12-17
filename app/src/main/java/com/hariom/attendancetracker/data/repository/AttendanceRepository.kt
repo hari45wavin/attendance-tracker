@@ -51,6 +51,8 @@ interface AttendanceRepository {
         endTime: String
     ): Long
 
+    suspend fun updateSchedule(schedule: WeeklySchedule)
+
     suspend fun deleteSchedule(schedule: WeeklySchedule)
 
     suspend fun recordAttendance(

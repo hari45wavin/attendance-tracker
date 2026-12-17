@@ -66,6 +66,7 @@ fun SettingsDialog(
     onUnlockDebugMode: () -> Unit,
     onHideDebugMode: () -> Unit,
     onTriggerDebugDummyClass: () -> Unit,
+    onTriggerDebugSlotEditTest: () -> Unit = {},
     onRequestNotificationPermission: () -> Unit,
     onRequestExactAlarmPermission: () -> Unit,
     onSaveApiKeys: (rawKeys: String, label: String) -> Boolean,
@@ -350,6 +351,13 @@ fun SettingsDialog(
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text("Debug Mode: Dummy Class (10s)")
+                            }
+
+                            OutlinedButton(
+                                onClick = onTriggerDebugSlotEditTest,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("Test Slot Edit Override (cancels 3s, fires 10s)")
                             }
 
                             debugStatusMessage?.let { status ->

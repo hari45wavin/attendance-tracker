@@ -75,6 +75,11 @@ interface AttendanceLogDao {
     @Query("SELECT * FROM attendance_logs WHERE id = :logId")
     suspend fun getLogById(logId: Long): AttendanceLog?
 
+    @Query("SELECT * FROM attendance_logs WHERE isExtra = 1 AND status = :status")
+    suspend fun getPendingExtraLogs(
+        status: AttendanceStatus = AttendanceStatus.PENDING
+    ): List<AttendanceLog>
+
     @Query(
         """
         SELECT * FROM attendance_logs

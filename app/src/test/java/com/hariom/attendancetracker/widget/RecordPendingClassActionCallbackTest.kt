@@ -40,6 +40,7 @@ class RecordPendingClassActionCallbackTest {
             override suspend fun updateSubject(subject: Subject) = Unit
             override suspend fun deleteSubject(subject: Subject) = Unit
             override suspend fun addSchedule(dayOfWeek: Int, subjectId: Long, startTime: String, endTime: String): Long = 1L
+            override suspend fun updateSchedule(schedule: WeeklySchedule) = Unit
             override suspend fun deleteSchedule(schedule: WeeklySchedule) = Unit
             override suspend fun recordAttendance(
                 subjectId: Long,

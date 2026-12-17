@@ -7,6 +7,7 @@ import android.content.ContextWrapper
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,6 +28,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.UploadFile
@@ -109,6 +111,8 @@ fun AttendanceScreen(
     var selectedTab by remember { mutableStateOf(AttendanceTab.DASHBOARD) }
     var showAddSubjectDialog by remember { mutableStateOf(false) }
     var showAddScheduleDialog by remember { mutableStateOf(false) }
+    var showExtraClassSheet by remember { mutableStateOf(false) }
+    var editingScheduleSlot by remember { mutableStateOf<WeeklyScheduleUiModel?>(null) }
     var showSettingsDialog by remember { mutableStateOf(false) }
     var debugModeUnlocked by remember { mutableStateOf(false) }
     var debugStatusMessage by remember { mutableStateOf<String?>(null) }
@@ -250,10 +254,12 @@ fun AttendanceScreen(
                     onDeleteLog = { viewModel.deleteLog(it.log) },
                     onUpdateSubject = viewModel::updateSubject,
                     onDeleteSubject = viewModel::deleteSubject,
+                    onAddExtraClass = { showExtraClassSheet = true },
                     onOpenImport = { selectedTab = AttendanceTab.IMPORT }
                 )
                 AttendanceTab.SCHEDULE -> ScheduleTabContent(
                     schedules = uiState.schedules,
+                    onEditSchedule = { slot -> editingScheduleSlot = slot },
                     onLogSlot = { slot, status ->
                         viewModel.recordClassAttendance(
                             subjectId = slot.schedule.subjectId,
@@ -263,8 +269,7 @@ fun AttendanceScreen(
                             isExtra = false,
                             scheduleSlotId = slot.schedule.id
                         )
-                    },
-                    onDeleteSchedule = { viewModel.deleteSchedule(it.schedule) }
+                    }
                 )
                 AttendanceTab.LOGS -> LogsTabContent(
                     logs = uiState.logs,
@@ -352,6 +357,22 @@ fun AttendanceScreen(
                     }
                 }
             },
+            onTriggerDebugSlotEditTest = {
+                val scheduler = alarmScheduler
+                if (scheduler == null) {
+                    debugStatusMessage = "Alarm scheduler is unavailable in this preview."
+                } else {
+                    coroutineScope.launch {
+                        val result = viewModel.runDebugSlotEditTest(alarmScheduler = scheduler)
+                        debugStatusMessage = if (result.scheduled) {
+                            "Cancelled ${result.cancelledOldTimeLabel} trigger; only edited ${result.newEndTimeLabel} (+10s) trigger will fire." +
+                                if (!result.usedExactAlarm) " (Standard alarm fallback active.)" else ""
+                        } else {
+                            "Failed to run slot-edit override test."
+                        }
+                    }
+                }
+            },
             onRequestNotificationPermission = requestNotificationPermission,
             onRequestExactAlarmPermission = requestExactAlarmPermission,
             onSaveApiKeys = { rawKeys, label ->
@@ -365,13 +386,53 @@ fun AttendanceScreen(
             }
         )
     }
+
+    editingScheduleSlot?.let { slot ->
+        ScheduleSlotEditorSheet(
+            slot = slot,
+            subjects = uiState.subjects,
+            allSchedules = uiState.schedules,
+            onDismiss = { editingScheduleSlot = null },
+            onSave = { subjectId, dayOfWeek, startTime, endTime ->
+                viewModel.updateSchedule(
+                    schedule = slot.schedule,
+                    dayOfWeek = dayOfWeek,
+                    subjectId = subjectId,
+                    startTime = startTime,
+                    endTime = endTime
+                )
+                editingScheduleSlot = null
+            },
+            onDeleteConfirmed = {
+                viewModel.deleteSchedule(slot.schedule)
+                editingScheduleSlot = null
+            }
+        )
+    }
+
+    if (showExtraClassSheet) {
+        ExtraClassBottomSheet(
+            subjects = uiState.subjects,
+            onDismiss = { showExtraClassSheet = false },
+            onSave = { subjectId, date, startTime, endTime, status ->
+                viewModel.addExtraClass(
+                    subjectId = subjectId,
+                    date = date,
+                    startTime = startTime,
+                    endTime = endTime,
+                    status = status
+                )
+                showExtraClassSheet = false
+            }
+        )
+    }
 }
 
 @Composable
 private fun ScheduleTabContent(
     schedules: List<WeeklyScheduleUiModel>,
-    onLogSlot: (WeeklyScheduleUiModel, AttendanceStatus) -> Unit,
-    onDeleteSchedule: (WeeklyScheduleUiModel) -> Unit
+    onEditSchedule: (WeeklyScheduleUiModel) -> Unit,
+    onLogSlot: (WeeklyScheduleUiModel, AttendanceStatus) -> Unit
 ) {
     if (schedules.isEmpty()) {
         Box(
@@ -404,7 +465,11 @@ private fun ScheduleTabContent(
                 )
             }
             items(daySlots, key = { it.schedule.id }) { slot ->
-                Card(modifier = Modifier.fillMaxWidth()) {
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onEditSchedule(slot) }
+                ) {
                     Column(modifier = Modifier.padding(16.dp)) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -417,13 +482,13 @@ private fun ScheduleTabContent(
                                     style = MaterialTheme.typography.titleMedium
                                 )
                                 Text(
-                                    text = "${slot.schedule.startTime} - ${slot.schedule.endTime}",
+                                    text = "${slot.schedule.startTime} - ${slot.schedule.endTime} • Tap row to edit",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
-                            IconButton(onClick = { onDeleteSchedule(slot) }) {
-                                Icon(Icons.Default.Delete, contentDescription = "Delete slot")
+                            IconButton(onClick = { onEditSchedule(slot) }) {
+                                Icon(Icons.Default.Edit, contentDescription = "Edit slot")
                             }
                         }
                         Spacer(modifier = Modifier.height(8.dp))
@@ -481,11 +546,19 @@ private fun LogsTabContent(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = item.subjectName,
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.SemiBold
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = item.subjectName,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                if (item.log.isExtra) {
+                                    ExtraClassBadge()
+                                }
+                            }
                             Text(
                                 text = "${item.log.date} • ${item.log.startTime} - ${item.log.endTime}",
                                 style = MaterialTheme.typography.bodySmall,

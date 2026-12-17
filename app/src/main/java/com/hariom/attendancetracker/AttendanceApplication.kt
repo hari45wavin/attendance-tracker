@@ -27,7 +27,8 @@ class AttendanceApplication : Application() {
     val alarmScheduler: TimetableAlarmScheduler by lazy {
         ClassAlarmScheduler(
             context = this,
-            weeklyScheduleDao = database.weeklyScheduleDao()
+            weeklyScheduleDao = database.weeklyScheduleDao(),
+            attendanceLogDao = database.attendanceLogDao()
         )
     }
 

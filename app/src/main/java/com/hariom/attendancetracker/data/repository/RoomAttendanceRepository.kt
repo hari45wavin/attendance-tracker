@@ -89,21 +89,46 @@ class RoomAttendanceRepository(
         startTime: String,
         endTime: String
     ): Long {
-        val id = weeklyScheduleDao.insertSchedule(
+        val cleanStart = startTime.trim()
+        val cleanEnd = endTime.trim()
+        val id = database.withTransaction {
+            weeklyScheduleDao.insertSchedule(
+                WeeklySchedule(
+                    dayOfWeek = dayOfWeek,
+                    subjectId = subjectId,
+                    startTime = cleanStart,
+                    endTime = cleanEnd
+                )
+            )
+        }
+        alarmScheduler?.rescheduleSlot(
             WeeklySchedule(
+                id = id,
                 dayOfWeek = dayOfWeek,
                 subjectId = subjectId,
-                startTime = startTime.trim(),
-                endTime = endTime.trim()
+                startTime = cleanStart,
+                endTime = cleanEnd
             )
         )
-        alarmScheduler?.syncAllClassAlarms()
         return id
     }
 
+    override suspend fun updateSchedule(schedule: WeeklySchedule) {
+        val cleaned = schedule.copy(
+            startTime = schedule.startTime.trim(),
+            endTime = schedule.endTime.trim()
+        )
+        database.withTransaction {
+            weeklyScheduleDao.updateSchedule(cleaned)
+        }
+        alarmScheduler?.rescheduleSlot(cleaned)
+    }
+
     override suspend fun deleteSchedule(schedule: WeeklySchedule) {
-        weeklyScheduleDao.deleteSchedule(schedule)
-        alarmScheduler?.syncAllClassAlarms()
+        database.withTransaction {
+            weeklyScheduleDao.deleteSchedule(schedule)
+        }
+        alarmScheduler?.cancelSlotAlarm(schedule.id)
     }
 
     override suspend fun recordAttendance(
@@ -115,18 +140,17 @@ class RoomAttendanceRepository(
         isExtra: Boolean,
         scheduleSlotId: Long?
     ): Long {
+        val insertedLog = AttendanceLog(
+            subjectId = subjectId,
+            date = date,
+            startTime = startTime,
+            endTime = endTime,
+            status = status,
+            isExtra = isExtra,
+            scheduleSlotId = scheduleSlotId
+        )
         val logId = database.withTransaction {
-            val id = attendanceLogDao.insertLog(
-                AttendanceLog(
-                    subjectId = subjectId,
-                    date = date,
-                    startTime = startTime,
-                    endTime = endTime,
-                    status = status,
-                    isExtra = isExtra,
-                    scheduleSlotId = scheduleSlotId
-                )
-            )
+            val id = attendanceLogDao.insertLog(insertedLog)
             val delta = status.toCountDelta()
             if (delta != CountDelta.ZERO) {
                 subjectDao.adjustClassCounts(
@@ -137,6 +161,13 @@ class RoomAttendanceRepository(
                 )
             }
             id
+        }
+        if (isExtra) {
+            if (status == AttendanceStatus.PENDING) {
+                alarmScheduler?.scheduleExtraClassAlarm(insertedLog.copy(id = logId))
+            } else {
+                alarmScheduler?.cancelExtraClassAlarm(logId)
+            }
         }
         onSlotAnswered?.invoke(subjectId, date, startTime, endTime, status)
         onAttendanceChanged?.invoke()
@@ -217,6 +248,13 @@ class RoomAttendanceRepository(
             existing
         }
         if (updated != null) {
+            if (updated.isExtra) {
+                if (newStatus == AttendanceStatus.PENDING) {
+                    alarmScheduler?.scheduleExtraClassAlarm(updated.copy(status = newStatus))
+                } else {
+                    alarmScheduler?.cancelExtraClassAlarm(updated.id)
+                }
+            }
             onSlotAnswered?.invoke(
                 updated.subjectId,
                 updated.date,
@@ -244,6 +282,16 @@ class RoomAttendanceRepository(
             existing
         }
         if (deleted != null) {
+            if (deleted.isExtra) {
+                alarmScheduler?.cancelExtraClassAlarm(deleted.id)
+                onSlotAnswered?.invoke(
+                    deleted.subjectId,
+                    deleted.date,
+                    deleted.startTime,
+                    deleted.endTime,
+                    AttendanceStatus.CANCELLED
+                )
+            }
             onAttendanceChanged?.invoke()
         }
     }

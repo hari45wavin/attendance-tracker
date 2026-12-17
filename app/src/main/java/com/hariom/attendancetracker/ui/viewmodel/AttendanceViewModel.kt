@@ -10,6 +10,7 @@ import com.hariom.attendancetracker.data.local.WeeklySchedule
 import com.hariom.attendancetracker.data.repository.AttendanceRepository
 import com.hariom.attendancetracker.domain.AttendanceCalculator
 import com.hariom.attendancetracker.notifications.DebugClassAlarmResult
+import com.hariom.attendancetracker.notifications.DebugSlotEditTestResult
 import com.hariom.attendancetracker.notifications.TimetableAlarmScheduler
 import java.time.LocalDate
 import java.time.format.TextStyle
@@ -62,7 +63,8 @@ data class TodayClassUiModel(
     val date: String,
     val startTime: String,
     val endTime: String,
-    val status: AttendanceStatus
+    val status: AttendanceStatus,
+    val isExtra: Boolean = false
 )
 
 /**
@@ -152,7 +154,8 @@ class AttendanceViewModel(
                     date = todayDateStr,
                     startTime = slot.startTime,
                     endTime = slot.endTime,
-                    status = matchingLog?.status ?: AttendanceStatus.PENDING
+                    status = matchingLog?.status ?: AttendanceStatus.PENDING,
+                    isExtra = false
                 )
             }
 
@@ -167,14 +170,15 @@ class AttendanceViewModel(
                     date = log.date,
                     startTime = log.startTime,
                     endTime = log.endTime,
-                    status = log.status
+                    status = log.status,
+                    isExtra = log.isExtra
                 )
             }
 
         AttendanceUiState(
             todayDate = todayDateStr,
             todayDayLabel = todayDayLabel,
-            todayClasses = scheduledToday + extraTodayLogs,
+            todayClasses = (scheduledToday + extraTodayLogs).sortedBy { it.startTime },
             subjects = subjectModels,
             schedules = schedules.map { slot ->
                 WeeklyScheduleUiModel(
@@ -272,9 +276,49 @@ class AttendanceViewModel(
         }
     }
 
+    fun updateSchedule(
+        schedule: WeeklySchedule,
+        dayOfWeek: Int,
+        subjectId: Long,
+        startTime: String,
+        endTime: String
+    ) {
+        if (dayOfWeek !in 1..7) return
+        viewModelScope.launch {
+            repository.updateSchedule(
+                schedule.copy(
+                    dayOfWeek = dayOfWeek,
+                    subjectId = subjectId,
+                    startTime = startTime.trim(),
+                    endTime = endTime.trim()
+                )
+            )
+        }
+    }
+
     fun deleteSchedule(schedule: WeeklySchedule) {
         viewModelScope.launch {
             repository.deleteSchedule(schedule)
+        }
+    }
+
+    fun addExtraClass(
+        subjectId: Long,
+        date: String,
+        startTime: String,
+        endTime: String,
+        status: AttendanceStatus
+    ) {
+        viewModelScope.launch {
+            repository.recordAttendance(
+                subjectId = subjectId,
+                date = date,
+                startTime = startTime.trim(),
+                endTime = endTime.trim(),
+                status = status,
+                isExtra = true,
+                scheduleSlotId = null
+            )
         }
     }
 
@@ -335,16 +379,31 @@ class AttendanceViewModel(
         alarmScheduler: TimetableAlarmScheduler,
         delaySeconds: Long = 10L
     ): DebugClassAlarmResult {
-        val existingSubject = repository.observeAllSubjects()
-            .first()
-            .firstOrNull { it.name.equals(DEBUG_DUMMY_SUBJECT_NAME, ignoreCase = true) }
-        val subjectId = existingSubject?.id ?: repository.addSubject(
-            name = DEBUG_DUMMY_SUBJECT_NAME,
-            targetPercentage = 75.0f
-        )
+        val subjectId = ensureDebugDummySubjectId()
         return alarmScheduler.scheduleDummyClassEndingIn(
             subjectId = subjectId,
             delaySeconds = delaySeconds
+        )
+    }
+
+    /**
+     * Simulates editing an existing weekly slot by scheduling a +3s trigger, immediately
+     * overriding/cancelling it, and scheduling only the updated +10s trigger.
+     */
+    suspend fun runDebugSlotEditTest(
+        alarmScheduler: TimetableAlarmScheduler
+    ): DebugSlotEditTestResult {
+        val subjectId = ensureDebugDummySubjectId()
+        return alarmScheduler.runSlotEditOverrideTest(subjectId = subjectId)
+    }
+
+    private suspend fun ensureDebugDummySubjectId(): Long {
+        val existingSubject = repository.observeAllSubjects()
+            .first()
+            .firstOrNull { it.name.equals(DEBUG_DUMMY_SUBJECT_NAME, ignoreCase = true) }
+        return existingSubject?.id ?: repository.addSubject(
+            name = DEBUG_DUMMY_SUBJECT_NAME,
+            targetPercentage = 75.0f
         )
     }
 
