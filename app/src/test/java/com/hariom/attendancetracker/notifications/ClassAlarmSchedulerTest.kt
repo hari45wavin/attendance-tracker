@@ -135,6 +135,29 @@ class ClassAlarmSchedulerTest {
         assertEquals("12:00:10", dispatcher.scheduledCalls.last().endTime)
     }
 
+    @Test
+    fun cancelAllAlarms_cancelsRepeatingAndExtraAlarmsAndClearsPersistedIds() = runTest {
+        val dispatcher = RecordingAlarmDispatcher(exactAllowed = true)
+        val store = InMemoryScheduledIdsStore().apply { setIds(setOf("10", "11")) }
+        val scheduler = ClassAlarmScheduler(
+            weeklyScheduleDao = FakeWeeklyScheduleDao(),
+            nowProvider = { ZonedDateTime.of(2026, 12, 17, 12, 0, 0, 0, utc) },
+            dispatcher = dispatcher,
+            scheduledIdsStore = store
+        )
+
+        scheduler.cancelAllAlarms(
+            scheduleIds = listOf(10L, 12L),
+            extraLogIds = listOf(55L)
+        )
+
+        assertTrue(store.getIds().isEmpty())
+        assertTrue(dispatcher.cancelledCalls.contains(10 to "attendance://alarm/10"))
+        assertTrue(dispatcher.cancelledCalls.contains(11 to "attendance://alarm/11"))
+        assertTrue(dispatcher.cancelledCalls.contains(12 to "attendance://alarm/12"))
+        assertTrue(dispatcher.cancelledCalls.contains(1_000_055 to "attendance://alarm/extra/55"))
+    }
+
     private data class ScheduledRecord(
         val requestCode: Int,
         val dataUri: String,
@@ -189,7 +212,9 @@ class ClassAlarmSchedulerTest {
         override fun observeSchedulesForDay(dayOfWeek: Int): Flow<List<WeeklySchedule>> = emptyFlow()
         override fun observeSchedulesForSubject(subjectId: Long): Flow<List<WeeklySchedule>> = emptyFlow()
         override suspend fun insertSchedule(schedule: WeeklySchedule): Long = 1L
+        override suspend fun insertSchedules(schedules: List<WeeklySchedule>) = Unit
         override suspend fun updateSchedule(schedule: WeeklySchedule) = Unit
         override suspend fun deleteSchedule(schedule: WeeklySchedule) = Unit
+        override suspend fun deleteAllSchedules() = Unit
     }
 }

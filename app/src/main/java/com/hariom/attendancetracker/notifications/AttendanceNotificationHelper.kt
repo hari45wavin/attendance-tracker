@@ -10,6 +10,7 @@ import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import com.hariom.attendancetracker.MainActivity
+import com.hariom.attendancetracker.data.local.AttendanceLog
 import com.hariom.attendancetracker.data.local.AttendanceStatus
 
 /**
@@ -131,6 +132,29 @@ object AttendanceNotificationHelper {
     fun dismissNotification(context: Context, notificationId: Int) {
         if (notificationId != -1) {
             NotificationManagerCompat.from(context).cancel(notificationId)
+        }
+    }
+
+    /**
+     * Cancels all active attendance reminder notifications (both by known [logs] occurrence IDs
+     * and any active tray notifications in [CHANNEL_ID]).
+     */
+    fun dismissAllNotifications(context: Context, logs: List<AttendanceLog> = emptyList()) {
+        val compatManager = NotificationManagerCompat.from(context)
+        logs.forEach { log ->
+            val id = ClassAlarmTimeCalculator.notificationIdForOccurrence(
+                subjectId = log.subjectId,
+                date = log.date,
+                startTime = log.startTime,
+                endTime = log.endTime
+            )
+            compatManager.cancel(id)
+        }
+        val systemManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+        systemManager?.activeNotifications?.forEach { active ->
+            if (active.notification.channelId == CHANNEL_ID) {
+                compatManager.cancel(active.id)
+            }
         }
     }
 

@@ -1,13 +1,18 @@
 package com.hariom.attendancetracker.data.repository
 
 import androidx.room.withTransaction
+import com.hariom.attendancetracker.data.backup.BackupPayload
+import com.hariom.attendancetracker.data.backup.BackupSerializer
+import com.hariom.attendancetracker.data.backup.ValidatedBackupData
 import com.hariom.attendancetracker.data.local.AttendanceDatabase
 import com.hariom.attendancetracker.data.local.AttendanceLog
 import com.hariom.attendancetracker.data.local.AttendanceStatus
 import com.hariom.attendancetracker.data.local.Subject
 import com.hariom.attendancetracker.data.local.WeeklySchedule
 import com.hariom.attendancetracker.notifications.TimetableAlarmScheduler
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.withContext
 
 /**
  * Room-backed [AttendanceRepository] that keeps [Subject] aggregate counters synchronized
@@ -17,7 +22,8 @@ class RoomAttendanceRepository(
     private val database: AttendanceDatabase,
     private val alarmScheduler: TimetableAlarmScheduler? = null,
     private val onAttendanceChanged: (suspend () -> Unit)? = null,
-    private val onSlotAnswered: ((subjectId: Long, date: String, startTime: String, endTime: String, status: AttendanceStatus) -> Unit)? = null
+    private val onSlotAnswered: ((subjectId: Long, date: String, startTime: String, endTime: String, status: AttendanceStatus) -> Unit)? = null,
+    private val onCancelAllNotifications: ((List<AttendanceLog>) -> Unit)? = null
 ) : AttendanceRepository {
 
     private val subjectDao = database.subjectDao()
@@ -348,6 +354,51 @@ class RoomAttendanceRepository(
         }
         alarmScheduler?.syncAllClassAlarms()
         return result
+    }
+
+    override suspend fun exportBackupPayload(
+        appVersion: String,
+        exportedAtEpochMillis: Long
+    ): BackupPayload = withContext(Dispatchers.IO) {
+        database.withTransaction {
+            val subjects = subjectDao.getAllSubjects()
+            val schedules = weeklyScheduleDao.getAllSchedules()
+            val logs = attendanceLogDao.getAllLogs()
+            BackupSerializer.fromEntities(
+                appVersion = appVersion,
+                exportedAtEpochMillis = exportedAtEpochMillis,
+                subjects = subjects,
+                schedules = schedules,
+                logs = logs
+            )
+        }
+    }
+
+    override suspend fun restoreBackup(validated: ValidatedBackupData) {
+        val (oldSchedules, oldLogs) = withContext(Dispatchers.IO) {
+            database.withTransaction {
+                val prevSchedules = weeklyScheduleDao.getAllSchedules()
+                val prevLogs = attendanceLogDao.getAllLogs()
+
+                attendanceLogDao.deleteAllLogs()
+                weeklyScheduleDao.deleteAllSchedules()
+                subjectDao.deleteAllSubjects()
+
+                subjectDao.insertSubjects(validated.subjects)
+                weeklyScheduleDao.insertSchedules(validated.schedules)
+                attendanceLogDao.insertLogs(validated.logs)
+
+                prevSchedules to prevLogs
+            }
+        }
+
+        alarmScheduler?.cancelAllAlarms(
+            scheduleIds = oldSchedules.map { it.id },
+            extraLogIds = oldLogs.filter { it.isExtra }.map { it.id }
+        )
+        onCancelAllNotifications?.invoke(oldLogs)
+        alarmScheduler?.syncAllClassAlarms()
+        onAttendanceChanged?.invoke()
     }
 
     private data class CountDelta(

@@ -31,9 +31,15 @@ interface WeeklyScheduleDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertSchedule(schedule: WeeklySchedule): Long
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertSchedules(schedules: List<WeeklySchedule>)
+
     @Update
     suspend fun updateSchedule(schedule: WeeklySchedule)
 
     @Delete
     suspend fun deleteSchedule(schedule: WeeklySchedule)
+
+    @Query("DELETE FROM weekly_schedule")
+    suspend fun deleteAllSchedules()
 }

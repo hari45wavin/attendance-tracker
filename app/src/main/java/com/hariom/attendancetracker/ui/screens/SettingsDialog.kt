@@ -1,5 +1,8 @@
 package com.hariom.attendancetracker.ui.screens
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -19,13 +22,17 @@ import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -41,17 +48,29 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import com.hariom.attendancetracker.BuildConfig
+import com.hariom.attendancetracker.data.backup.ValidatedBackupData
 import com.hariom.attendancetracker.data.local.maskGeminiApiKey
 import com.hariom.attendancetracker.ui.viewmodel.TimetableImportUiState
+import java.io.IOException
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private const val DEBUG_MODE_UNLOCK_TAPS = 5
 
@@ -72,12 +91,98 @@ fun SettingsDialog(
     onSaveApiKeys: (rawKeys: String, label: String) -> Boolean,
     onSelectSavedKey: (String) -> Unit,
     onDeleteSavedKey: (String) -> Unit,
+    onExportBackupJson: suspend () -> String = { "" },
+    onParseBackup: (String) -> Result<ValidatedBackupData> = {
+        Result.failure(IllegalStateException("Backup unavailable"))
+    },
+    onConfirmRestoreBackup: suspend (ValidatedBackupData) -> Unit = {},
+    onShowMessage: (String) -> Unit = {},
     onDismiss: () -> Unit
 ) {
+    val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
     var keyInput by remember { mutableStateOf("") }
     var labelInput by remember { mutableStateOf("") }
     var showKeyInput by remember { mutableStateOf(false) }
     var versionTapCount by remember { mutableIntStateOf(0) }
+
+    var isBackupBusy by remember { mutableStateOf(false) }
+    var backupStatusMessage by remember { mutableStateOf<String?>(null) }
+    var backupErrorMessage by remember { mutableStateOf<String?>(null) }
+    var pendingRestoreData by remember { mutableStateOf<ValidatedBackupData?>(null) }
+
+    val exportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri: Uri? ->
+        if (uri == null) {
+            onShowMessage("Backup export cancelled.")
+            return@rememberLauncherForActivityResult
+        }
+        coroutineScope.launch {
+            isBackupBusy = true
+            backupStatusMessage = null
+            backupErrorMessage = null
+            val outcome = runCatching {
+                val jsonText = onExportBackupJson()
+                withContext(Dispatchers.IO) {
+                    val stream = context.contentResolver.openOutputStream(uri)
+                        ?: throw IOException("Unable to open destination file for writing.")
+                    stream.use { output ->
+                        output.write(jsonText.toByteArray(Charsets.UTF_8))
+                        output.flush()
+                    }
+                }
+            }
+            isBackupBusy = false
+            outcome
+                .onSuccess {
+                    val msg = "Offline backup exported successfully."
+                    backupStatusMessage = msg
+                    onShowMessage(msg)
+                }
+                .onFailure { error ->
+                    val msg = "Export failed: ${error.message ?: "Unable to write backup file."}"
+                    backupErrorMessage = msg
+                    onShowMessage(msg)
+                }
+        }
+    }
+
+    val restoreLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri == null) {
+            onShowMessage("Backup restore cancelled.")
+            return@rememberLauncherForActivityResult
+        }
+        coroutineScope.launch {
+            isBackupBusy = true
+            backupStatusMessage = null
+            backupErrorMessage = null
+            val parseOutcome = runCatching {
+                val rawJson = withContext(Dispatchers.IO) {
+                    val stream = context.contentResolver.openInputStream(uri)
+                        ?: throw IOException("Unable to open selected backup file.")
+                    stream.use { input ->
+                        input.readBytes().toString(Charsets.UTF_8)
+                    }
+                }
+                withContext(Dispatchers.Default) {
+                    onParseBackup(rawJson).getOrThrow()
+                }
+            }
+            isBackupBusy = false
+            parseOutcome
+                .onSuccess { validated ->
+                    pendingRestoreData = validated
+                }
+                .onFailure { error ->
+                    val msg = error.message ?: "Selected file is not a valid attendance backup."
+                    backupErrorMessage = msg
+                    onShowMessage(msg)
+                }
+        }
+    }
 
     Dialog(onDismissRequest = onDismiss) {
         Surface(
@@ -157,7 +262,124 @@ fun SettingsDialog(
                     }
                 }
 
-                // 2. Stored Gemini API Keys (Single or Multiple)
+                // 2. Offline Local Backup & Restore (Storage Access Framework)
+                Card(
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.padding(14.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Restore,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = "Offline Backup & Restore",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        Text(
+                            text = "Export or restore subjects, weekly schedules, and attendance logs as a local JSON file. API keys and debug settings are excluded.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    exportLauncher.launch("attendance_backup_${LocalDate.now()}.json")
+                                },
+                                enabled = !isBackupBusy,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Download,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Export")
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    restoreLauncher.launch(
+                                        arrayOf(
+                                            "application/json",
+                                            "text/plain",
+                                            "application/octet-stream"
+                                        )
+                                    )
+                                },
+                                enabled = !isBackupBusy,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Restore,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Restore")
+                            }
+                        }
+
+                        if (isBackupBusy) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                CircularProgressIndicator(
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = "Processing backup file...",
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            }
+                        }
+
+                        backupErrorMessage?.let { err ->
+                            Text(
+                                text = err,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
+                        backupStatusMessage?.let { status ->
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.CheckCircle,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = status,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // 3. Stored Gemini API Keys (Single or Multiple)
                 Card(
                     colors = CardDefaults.cardColors(
                         containerColor = MaterialTheme.colorScheme.surfaceVariant
@@ -423,5 +645,76 @@ fun SettingsDialog(
                 }
             }
         }
+    }
+
+    pendingRestoreData?.let { validated ->
+        val payload = validated.payload
+        val formattedDate = remember(payload.exportedAtEpochMillis) {
+            runCatching {
+                Instant.ofEpochMilli(payload.exportedAtEpochMillis)
+                    .atZone(ZoneId.systemDefault())
+                    .format(DateTimeFormatter.ofPattern("MMM d, yyyy • HH:mm", Locale.getDefault()))
+            }.getOrElse { "Unknown date" }
+        }
+
+        AlertDialog(
+            onDismissRequest = { pendingRestoreData = null },
+            title = { Text("Replace Data with Backup?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Restoring this backup will replace all current subjects, weekly schedules, and attendance logs on this device.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                    HorizontalDivider()
+                    Text(
+                        text = "Exported: $formattedDate\n" +
+                            "App Version: ${payload.appVersion}\n" +
+                            "Subjects: ${validated.subjects.size}\n" +
+                            "Weekly Slots: ${validated.schedules.size}\n" +
+                            "Attendance Logs: ${validated.logs.size}",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val targetBackup = validated
+                        pendingRestoreData = null
+                        coroutineScope.launch {
+                            isBackupBusy = true
+                            backupErrorMessage = null
+                            backupStatusMessage = null
+                            val restoreOutcome = runCatching {
+                                onConfirmRestoreBackup(targetBackup)
+                            }
+                            isBackupBusy = false
+                            restoreOutcome
+                                .onSuccess {
+                                    val msg = "Restored ${targetBackup.subjects.size} subjects, " +
+                                        "${targetBackup.schedules.size} slots, " +
+                                        "${targetBackup.logs.size} logs."
+                                    backupStatusMessage = msg
+                                    onShowMessage(msg)
+                                }
+                                .onFailure { error ->
+                                    val msg = "Restore failed: ${error.message ?: "Unable to write backup."}"
+                                    backupErrorMessage = msg
+                                    onShowMessage(msg)
+                                }
+                        }
+                    }
+                ) {
+                    Text("Restore & Replace", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingRestoreData = null }) {
+                    Text("Cancel")
+                }
+            }
+        )
     }
 }

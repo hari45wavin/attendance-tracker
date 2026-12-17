@@ -52,6 +52,8 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -75,6 +77,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.hariom.attendancetracker.BuildConfig
 import com.hariom.attendancetracker.data.local.AttendanceStatus
 import com.hariom.attendancetracker.notifications.AlarmPermissionHelper
 import com.hariom.attendancetracker.notifications.TimetableAlarmScheduler
@@ -190,8 +193,11 @@ fun AttendanceScreen(
         selectedSubjectId = null
     }
 
+    val snackbarHostState = remember { SnackbarHostState() }
+
     Scaffold(
         modifier = modifier.fillMaxSize(),
+        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         topBar = {
             if (selectedSubjectItem != null) {
                 TopAppBar(
@@ -429,6 +435,16 @@ fun AttendanceScreen(
             },
             onSelectSavedKey = importViewModel::selectActiveApiKey,
             onDeleteSavedKey = importViewModel::deleteSavedApiKey,
+            onExportBackupJson = {
+                viewModel.exportBackupJson(appVersion = BuildConfig.VERSION_NAME)
+            },
+            onParseBackup = viewModel::parseAndValidateBackup,
+            onConfirmRestoreBackup = viewModel::confirmRestoreBackup,
+            onShowMessage = { message ->
+                coroutineScope.launch {
+                    snackbarHostState.showSnackbar(message)
+                }
+            },
             onDismiss = {
                 importViewModel.clearKeyFeedback()
                 showSettingsDialog = false

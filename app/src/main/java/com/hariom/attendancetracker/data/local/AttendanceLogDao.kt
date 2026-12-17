@@ -28,6 +28,9 @@ interface AttendanceLogDao {
     @Query("SELECT * FROM attendance_logs ORDER BY date DESC, startTime DESC, id DESC")
     fun observeAllLogs(): Flow<List<AttendanceLog>>
 
+    @Query("SELECT * FROM attendance_logs ORDER BY date ASC, startTime ASC, id ASC")
+    suspend fun getAllLogs(): List<AttendanceLog>
+
     @Query("SELECT * FROM attendance_logs WHERE subjectId = :subjectId ORDER BY date DESC, startTime DESC, id DESC")
     fun observeLogsForSubject(subjectId: Long): Flow<List<AttendanceLog>>
 
@@ -111,9 +114,15 @@ interface AttendanceLogDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertLog(log: AttendanceLog): Long
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertLogs(logs: List<AttendanceLog>)
+
     @Update
     suspend fun updateLog(log: AttendanceLog)
 
     @Delete
     suspend fun deleteLog(log: AttendanceLog)
+
+    @Query("DELETE FROM attendance_logs")
+    suspend fun deleteAllLogs()
 }

@@ -28,11 +28,17 @@ interface SubjectDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertSubject(subject: Subject): Long
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertSubjects(subjects: List<Subject>)
+
     @Update
     suspend fun updateSubject(subject: Subject)
 
     @Delete
     suspend fun deleteSubject(subject: Subject)
+
+    @Query("DELETE FROM subjects")
+    suspend fun deleteAllSubjects()
 
     @Query(
         """

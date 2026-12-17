@@ -3,6 +3,8 @@ package com.hariom.attendancetracker.ui.viewmodel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.hariom.attendancetracker.data.backup.BackupSerializer
+import com.hariom.attendancetracker.data.backup.ValidatedBackupData
 import com.hariom.attendancetracker.data.local.AttendanceLog
 import com.hariom.attendancetracker.data.local.AttendanceStatus
 import com.hariom.attendancetracker.data.local.Subject
@@ -380,6 +382,18 @@ class AttendanceViewModel(
         viewModelScope.launch {
             repository.deleteLog(log)
         }
+    }
+
+    suspend fun exportBackupJson(appVersion: String): String {
+        val payload = repository.exportBackupPayload(appVersion = appVersion)
+        return BackupSerializer.encode(payload)
+    }
+
+    fun parseAndValidateBackup(rawJson: String): Result<ValidatedBackupData> =
+        runCatching { BackupSerializer.decodeAndValidate(rawJson) }
+
+    suspend fun confirmRestoreBackup(validated: ValidatedBackupData) {
+        repository.restoreBackup(validated)
     }
 
     /**

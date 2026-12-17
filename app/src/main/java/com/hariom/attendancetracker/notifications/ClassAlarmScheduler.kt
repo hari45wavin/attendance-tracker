@@ -165,6 +165,7 @@ interface TimetableAlarmScheduler {
     suspend fun cancelSlotAlarm(scheduleId: Long)
     suspend fun scheduleExtraClassAlarm(log: AttendanceLog): ExtraClassAlarmResult
     suspend fun cancelExtraClassAlarm(logId: Long)
+    suspend fun cancelAllAlarms(scheduleIds: List<Long>, extraLogIds: List<Long>)
     suspend fun scheduleDummyClassEndingIn(
         subjectId: Long,
         delaySeconds: Long = 10L
@@ -348,6 +349,28 @@ class ClassAlarmScheduler(
             requestCode = requestCodeForExtraClass(logId),
             dataUri = extraClassAlarmUri(logId)
         )
+    }
+
+    override suspend fun cancelAllAlarms(scheduleIds: List<Long>, extraLogIds: List<Long>) {
+        val allScheduleIds = buildSet {
+            addAll(scheduleIds)
+            scheduledIdsStore.getIds().mapNotNullTo(this) { it.toLongOrNull() }
+        }
+        allScheduleIds.forEach { id ->
+            dispatcher.cancelAlarm(
+                requestCode = requestCodeForSchedule(id),
+                dataUri = scheduleAlarmUri(id)
+            )
+        }
+        extraLogIds.distinct().forEach { logId ->
+            if (logId > 0L) {
+                dispatcher.cancelAlarm(
+                    requestCode = requestCodeForExtraClass(logId),
+                    dataUri = extraClassAlarmUri(logId)
+                )
+            }
+        }
+        scheduledIdsStore.setIds(emptySet())
     }
 
     override suspend fun scheduleDummyClassEndingIn(

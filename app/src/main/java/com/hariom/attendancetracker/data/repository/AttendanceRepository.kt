@@ -1,5 +1,7 @@
 package com.hariom.attendancetracker.data.repository
 
+import com.hariom.attendancetracker.data.backup.BackupPayload
+import com.hariom.attendancetracker.data.backup.ValidatedBackupData
 import com.hariom.attendancetracker.data.local.AttendanceLog
 import com.hariom.attendancetracker.data.local.AttendanceStatus
 import com.hariom.attendancetracker.data.local.Subject
@@ -85,4 +87,11 @@ interface AttendanceRepository {
     suspend fun deleteLog(log: AttendanceLog)
 
     suspend fun saveImportedTimetable(entries: List<ImportedTimetableEntry>): ImportSaveResult
+
+    suspend fun exportBackupPayload(
+        appVersion: String,
+        exportedAtEpochMillis: Long = System.currentTimeMillis()
+    ): BackupPayload
+
+    suspend fun restoreBackup(validated: ValidatedBackupData)
 }

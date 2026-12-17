@@ -1,5 +1,7 @@
 package com.hariom.attendancetracker.notifications
 
+import com.hariom.attendancetracker.data.backup.BackupPayload
+import com.hariom.attendancetracker.data.backup.ValidatedBackupData
 import com.hariom.attendancetracker.data.local.AttendanceLog
 import com.hariom.attendancetracker.data.local.AttendanceStatus
 import com.hariom.attendancetracker.data.local.Subject
@@ -70,6 +72,9 @@ class AttendanceActionReceiverTest {
             override suspend fun deleteLog(log: AttendanceLog) = Unit
             override suspend fun saveImportedTimetable(entries: List<ImportedTimetableEntry>): ImportSaveResult =
                 ImportSaveResult(0, 0)
+            override suspend fun exportBackupPayload(appVersion: String, exportedAtEpochMillis: Long): BackupPayload =
+                BackupPayload(1, appVersion, exportedAtEpochMillis, emptyList(), emptyList(), emptyList())
+            override suspend fun restoreBackup(validated: ValidatedBackupData) = Unit
         }
 
         val receiver = AttendanceActionReceiver()

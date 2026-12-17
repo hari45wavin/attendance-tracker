@@ -1,5 +1,8 @@
 package com.hariom.attendancetracker.ui.viewmodel
 
+import com.hariom.attendancetracker.data.backup.BackupPayload
+import com.hariom.attendancetracker.data.backup.BackupSerializer
+import com.hariom.attendancetracker.data.backup.ValidatedBackupData
 import com.hariom.attendancetracker.data.local.AttendanceLog
 import com.hariom.attendancetracker.data.local.AttendanceStatus
 import com.hariom.attendancetracker.data.local.Subject
@@ -200,6 +203,8 @@ class AttendanceViewModelTest {
 
             override suspend fun cancelExtraClassAlarm(logId: Long) = Unit
 
+            override suspend fun cancelAllAlarms(scheduleIds: List<Long>, extraLogIds: List<Long>) = Unit
+
             override suspend fun scheduleDummyClassEndingIn(
                 subjectId: Long,
                 delaySeconds: Long
@@ -370,6 +375,34 @@ class AttendanceViewModelTest {
         assertEquals(listOf("2026-12-01", "2026-12-31"), decemberLogs.map { it.date })
     }
 
+    @Test
+    fun backupExportParseAndRestore_replacesDeviceDataPreservingIdsAndBaselines() = runTest(testDispatcher) {
+        val sourceRepo = FakeAttendanceRepository()
+        val sourceVm = AttendanceViewModel(sourceRepo, todayProvider = { LocalDate.of(2026, 12, 17) })
+
+        val subjectId = sourceRepo.addSubject("Distributed Systems", 80f, initialAttended = 4, initialTotal = 5, initialCancelled = 1)
+        val slotId = sourceRepo.addSchedule(dayOfWeek = 4, subjectId = subjectId, startTime = "09:00", endTime = "10:00")
+        sourceRepo.recordAttendance(subjectId, "2026-12-17", "09:00", "10:00", AttendanceStatus.PRESENT, isExtra = false, scheduleSlotId = slotId)
+
+        val exportedJson = sourceVm.exportBackupJson(appVersion = "1.2.0")
+        val parsed = sourceVm.parseAndValidateBackup(exportedJson)
+        assertTrue(parsed.isSuccess)
+
+        val targetRepo = FakeAttendanceRepository()
+        val targetVm = AttendanceViewModel(targetRepo, todayProvider = { LocalDate.of(2026, 12, 17) })
+        targetRepo.addSubject("Old Subject To Replace", 75f)
+        targetVm.confirmRestoreBackup(parsed.getOrThrow())
+
+        val restoredSubjects = targetRepo.observeAllSubjects().first()
+        assertEquals(1, restoredSubjects.size)
+        assertEquals("Distributed Systems", restoredSubjects.single().name)
+        assertEquals(4, restoredSubjects.single().initialAttended)
+        assertEquals(5, restoredSubjects.single().initialTotal)
+        assertEquals(1, restoredSubjects.single().initialCancelled)
+        assertEquals(1, targetRepo.observeAllSchedules().first().size)
+        assertEquals(1, targetRepo.observeAllLogs().first().size)
+    }
+
     private class FakeAttendanceRepository : AttendanceRepository {
         private var nextSubjectId = 1L
         private var nextScheduleId = 1L
@@ -533,6 +566,23 @@ class AttendanceViewModelTest {
                 savedSlots++
             }
             return ImportSaveResult(createdSubjects, savedSlots)
+        }
+
+        override suspend fun exportBackupPayload(
+            appVersion: String,
+            exportedAtEpochMillis: Long
+        ): BackupPayload = BackupSerializer.fromEntities(
+            appVersion = appVersion,
+            exportedAtEpochMillis = exportedAtEpochMillis,
+            subjects = subjects.value,
+            schedules = schedules.value,
+            logs = logs.value
+        )
+
+        override suspend fun restoreBackup(validated: ValidatedBackupData) {
+            subjects.value = validated.subjects
+            schedules.value = validated.schedules
+            logs.value = validated.logs
         }
 
         private fun deltaFor(status: AttendanceStatus): Triple<Int, Int, Int> = when (status) {

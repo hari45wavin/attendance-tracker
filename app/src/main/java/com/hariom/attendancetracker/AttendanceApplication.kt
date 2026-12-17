@@ -49,6 +49,9 @@ class AttendanceApplication : Application() {
                     )
                     AttendanceNotificationHelper.dismissNotification(this, notificationId)
                 }
+            },
+            onCancelAllNotifications = { oldLogs ->
+                AttendanceNotificationHelper.dismissAllNotifications(this, oldLogs)
             }
         )
     }
