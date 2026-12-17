@@ -20,9 +20,9 @@ val geminiApiKey = (localProps.getProperty("GEMINI_API_KEY")
 
 val appVersionCode = providers.gradleProperty("versionCode")
     .map(String::toInt)
-    .getOrElse(3)
+    .getOrElse(4)
 val appVersionName = providers.gradleProperty("versionName")
-    .getOrElse("1.2.0")
+    .getOrElse("1.3.0")
 
 val releaseKeystorePath = System.getenv("KEYSTORE_PATH")
 val releaseKeystorePassword = System.getenv("KEYSTORE_PASSWORD")
