@@ -46,7 +46,9 @@ class ClassEndAlarmReceiver : BroadcastReceiver() {
                             date = classDate,
                             startTime = startTime,
                             endTime = endTime,
-                            status = AttendanceStatus.PENDING
+                            status = AttendanceStatus.PENDING,
+                            isExtra = scheduleId <= 0L,
+                            scheduleSlotId = if (scheduleId > 0L) scheduleId else null
                         )
                     }
 

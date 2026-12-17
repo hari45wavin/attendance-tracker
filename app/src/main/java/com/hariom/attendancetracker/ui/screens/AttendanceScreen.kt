@@ -248,6 +248,7 @@ fun AttendanceScreen(
                     onMarkTodayClass = viewModel::markTodayClass,
                     onUpdateLogStatus = viewModel::updateLogStatus,
                     onDeleteLog = { viewModel.deleteLog(it.log) },
+                    onUpdateSubject = viewModel::updateSubject,
                     onDeleteSubject = viewModel::deleteSubject,
                     onOpenImport = { selectedTab = AttendanceTab.IMPORT }
                 )
@@ -258,7 +259,9 @@ fun AttendanceScreen(
                             subjectId = slot.schedule.subjectId,
                             status = status,
                             startTime = slot.schedule.startTime,
-                            endTime = slot.schedule.endTime
+                            endTime = slot.schedule.endTime,
+                            isExtra = false,
+                            scheduleSlotId = slot.schedule.id
                         )
                     },
                     onDeleteSchedule = { viewModel.deleteSchedule(it.schedule) }
@@ -279,10 +282,17 @@ fun AttendanceScreen(
     }
 
     if (showAddSubjectDialog) {
-        AddSubjectDialog(
+        SubjectFormDialog(
+            existingSubject = null,
             onDismiss = { showAddSubjectDialog = false },
-            onConfirm = { name, target ->
-                viewModel.addSubject(name = name, targetPercentage = target)
+            onConfirm = { name, target, initialAttended, initialTotal, initialCancelled ->
+                viewModel.addSubject(
+                    name = name,
+                    targetPercentage = target.toFloat(),
+                    initialAttended = initialAttended,
+                    initialTotal = initialTotal,
+                    initialCancelled = initialCancelled
+                )
                 showAddSubjectDialog = false
             }
         )
@@ -523,55 +533,6 @@ private fun EmptyStateCard(title: String, subtitle: String) {
             )
         }
     }
-}
-
-@Composable
-private fun AddSubjectDialog(
-    onDismiss: () -> Unit,
-    onConfirm: (String, Float) -> Unit
-) {
-    var name by remember { mutableStateOf("") }
-    var targetText by remember { mutableStateOf("75") }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Add Subject") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    label = { Text("Subject Name") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = targetText,
-                    onValueChange = { targetText = it },
-                    label = { Text("Target Percentage (%)") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-        },
-        confirmButton = {
-            TextButton(
-                onClick = {
-                    val target = targetText.toFloatOrNull() ?: 75f
-                    onConfirm(name, target)
-                },
-                enabled = name.isNotBlank()
-            ) {
-                Text("Save")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel")
-            }
-        }
-    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

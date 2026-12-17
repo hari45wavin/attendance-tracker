@@ -1,5 +1,6 @@
 package com.hariom.attendancetracker.data.local
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
@@ -11,6 +12,8 @@ import androidx.room.PrimaryKey
  * @property date ISO-8601 date string (`YYYY-MM-DD`).
  * @property startTime 24-hour time string (`HH:mm`).
  * @property endTime 24-hour time string (`HH:mm`).
+ * @property isExtra True when the log represents an extra/unscheduled class outside the weekly timetable.
+ * @property scheduleSlotId Nullable reference to the originating [WeeklySchedule.id] when logged from a recurring slot.
  */
 @Entity(
     tableName = "attendance_logs",
@@ -34,5 +37,8 @@ data class AttendanceLog(
     val date: String,
     val startTime: String,
     val endTime: String,
-    val status: AttendanceStatus = AttendanceStatus.PENDING
+    val status: AttendanceStatus = AttendanceStatus.PENDING,
+    @ColumnInfo(defaultValue = "0")
+    val isExtra: Boolean = false,
+    val scheduleSlotId: Long? = null
 )

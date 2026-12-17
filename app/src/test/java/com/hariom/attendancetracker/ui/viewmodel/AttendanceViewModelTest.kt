@@ -7,6 +7,7 @@ import com.hariom.attendancetracker.data.local.WeeklySchedule
 import com.hariom.attendancetracker.data.repository.AttendanceRepository
 import com.hariom.attendancetracker.data.repository.ImportSaveResult
 import com.hariom.attendancetracker.data.repository.ImportedTimetableEntry
+import com.hariom.attendancetracker.domain.AttendanceCalculator
 import com.hariom.attendancetracker.notifications.AlarmSyncResult
 import com.hariom.attendancetracker.notifications.DebugClassAlarmResult
 import com.hariom.attendancetracker.notifications.TimetableAlarmScheduler
@@ -26,6 +27,7 @@ import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -58,10 +60,10 @@ class AttendanceViewModelTest {
         viewModel.addSubject("Operating Systems", targetPercentage = 80f)
         advanceUntilIdle()
 
-        // Initially 0 classes -> 0f safely
+        // Initially 0 classes -> null safely (never NaN/Infinity)
         var state = viewModel.uiState.value
         assertEquals(2, state.subjects.size)
-        assertEquals(0f, state.overallPercentage, 0.0f)
+        assertNull(state.overallPercentage)
         assertFalse(state.subjects[0].isOnTrack)
 
         val algoId = state.subjects.first { it.subject.name == "Algorithms" }.subject.id
@@ -74,7 +76,7 @@ class AttendanceViewModelTest {
         viewModel.recordClassAttendance(algoId, AttendanceStatus.ABSENT)
         viewModel.recordClassAttendance(algoId, AttendanceStatus.CANCELLED)
 
-        // OS: 1 cancelled, 0 held -> still 0% without div-by-zero
+        // OS: 1 cancelled, 0 held -> still null without div-by-zero
         viewModel.recordClassAttendance(osId, AttendanceStatus.CANCELLED)
         advanceUntilIdle()
 
@@ -83,17 +85,17 @@ class AttendanceViewModelTest {
         val osUi = state.subjects.first { it.subject.id == osId }
 
         assertEquals(4, algoUi.effectiveClasses)
-        assertEquals(75.0f, algoUi.attendancePercentage, 0.001f)
+        assertEquals(75.0, algoUi.attendancePercentage!!, 0.001)
         assertTrue(algoUi.isOnTrack)
 
         assertEquals(0, osUi.effectiveClasses)
-        assertEquals(0f, osUi.attendancePercentage, 0.0f)
+        assertNull(osUi.attendancePercentage)
         assertFalse(osUi.isOnTrack)
 
         // Overall: 3 attended / (6 total - 2 cancelled = 4 effective) * 100 = 75.0%
         assertEquals(3, state.totalAttended)
         assertEquals(4, state.totalEffectiveClasses)
-        assertEquals(75.0f, state.overallPercentage, 0.001f)
+        assertEquals(75.0, state.overallPercentage!!, 0.001)
 
         // Transitioning a log from ABSENT to PRESENT updates live percentage to 100%
         val absentLog = state.logs.first {
@@ -104,8 +106,8 @@ class AttendanceViewModelTest {
 
         state = viewModel.uiState.value
         val updatedAlgo = state.subjects.first { it.subject.id == algoId }
-        assertEquals(100.0f, updatedAlgo.attendancePercentage, 0.001f)
-        assertEquals(100.0f, state.overallPercentage, 0.001f)
+        assertEquals(100.0, updatedAlgo.attendancePercentage!!, 0.001)
+        assertEquals(100.0, state.overallPercentage!!, 0.001)
 
         collectJob.cancel()
     }
@@ -149,7 +151,7 @@ class AttendanceViewModelTest {
         state = viewModel.uiState.value
         assertEquals(AttendanceStatus.PRESENT, state.todayClasses[0].status)
         assertEquals(1, state.logs.size)
-        assertEquals(100f, state.subjects.first { it.subject.id == compilersId }.attendancePercentage, 0.001f)
+        assertEquals(100.0, state.subjects.first { it.subject.id == compilersId }.attendancePercentage!!, 0.001)
 
         // Switch same slot to "No" (ABSENT) -> updates existing log, 0% (not 2 logs!)
         viewModel.markTodayClass(state.todayClasses[0], AttendanceStatus.ABSENT)
@@ -157,16 +159,16 @@ class AttendanceViewModelTest {
         state = viewModel.uiState.value
         assertEquals(AttendanceStatus.ABSENT, state.todayClasses[0].status)
         assertEquals(1, state.logs.size)
-        assertEquals(0f, state.subjects.first { it.subject.id == compilersId }.attendancePercentage, 0.001f)
+        assertEquals(0.0, state.subjects.first { it.subject.id == compilersId }.attendancePercentage!!, 0.001)
 
-        // Switch same slot to "Cancelled" -> 0 effective classes -> 0% cleanly
+        // Switch same slot to "Cancelled" -> 0 effective classes -> null cleanly
         viewModel.markTodayClass(state.todayClasses[0], AttendanceStatus.CANCELLED)
         advanceUntilIdle()
         state = viewModel.uiState.value
         assertEquals(AttendanceStatus.CANCELLED, state.todayClasses[0].status)
         assertEquals(1, state.logs.size)
         assertEquals(0, state.subjects.first { it.subject.id == compilersId }.effectiveClasses)
-        assertEquals(0f, state.subjects.first { it.subject.id == compilersId }.attendancePercentage, 0.001f)
+        assertNull(state.subjects.first { it.subject.id == compilersId }.attendancePercentage)
 
         collectJob.cancel()
     }
@@ -215,6 +217,52 @@ class AttendanceViewModelTest {
         )
     }
 
+    @Test
+    fun updateSubject_appliesBaselineOffsetsAndBunkRecoveryReadout() = runTest(testDispatcher) {
+        val repository = FakeAttendanceRepository()
+        val viewModel = AttendanceViewModel(
+            repository = repository,
+            todayProvider = { LocalDate.of(2026, 12, 17) }
+        )
+        val collectJob = viewModel.uiState.launchIn(backgroundScope)
+
+        viewModel.addSubject(
+            name = "Databases",
+            targetPercentage = 75f,
+            initialAttended = 9,
+            initialTotal = 10,
+            initialCancelled = 2
+        )
+        advanceUntilIdle()
+
+        var dbUi = viewModel.uiState.value.subjects.single()
+        assertEquals(9, dbUi.attendedTotal)
+        assertEquals(10, dbUi.effectiveClasses)
+        assertEquals(2, dbUi.cancelledTotal)
+        assertEquals(90.0, dbUi.attendancePercentage!!, 0.001)
+        assertEquals(AttendanceCalculator.Status.SafeToSkip(2), dbUi.status)
+        assertEquals("Can skip 2", dbUi.statusReadout)
+
+        // Update baseline to 7/10 and target to 75% -> Attend next 2
+        viewModel.updateSubject(
+            subject = dbUi.subject,
+            name = "DBMS",
+            targetPercentage = 75,
+            initialAttended = 7,
+            initialTotal = 10,
+            initialCancelled = 1
+        )
+        advanceUntilIdle()
+
+        dbUi = viewModel.uiState.value.subjects.single()
+        assertEquals("DBMS", dbUi.subject.name)
+        assertEquals(70.0, dbUi.attendancePercentage!!, 0.001)
+        assertEquals(AttendanceCalculator.Status.NeedToAttend(2), dbUi.status)
+        assertEquals("Attend next 2", dbUi.statusReadout)
+
+        collectJob.cancel()
+    }
+
     private class FakeAttendanceRepository : AttendanceRepository {
         private var nextSubjectId = 1L
         private var nextScheduleId = 1L
@@ -233,12 +281,21 @@ class AttendanceViewModelTest {
         override fun observeSchedulesForDay(dayOfWeek: Int): Flow<List<WeeklySchedule>> =
             schedules.map { list -> list.filter { it.dayOfWeek == dayOfWeek } }
 
-        override suspend fun addSubject(name: String, targetPercentage: Float): Long {
+        override suspend fun addSubject(
+            name: String,
+            targetPercentage: Float,
+            initialAttended: Int,
+            initialTotal: Int,
+            initialCancelled: Int
+        ): Long {
             val id = nextSubjectId++
             subjects.value = subjects.value + Subject(
                 id = id,
                 name = name,
-                targetPercentage = targetPercentage
+                targetPercentage = targetPercentage,
+                initialAttended = initialAttended,
+                initialTotal = initialTotal,
+                initialCancelled = initialCancelled
             )
             return id
         }
@@ -279,7 +336,9 @@ class AttendanceViewModelTest {
             date: String,
             startTime: String,
             endTime: String,
-            status: AttendanceStatus
+            status: AttendanceStatus,
+            isExtra: Boolean,
+            scheduleSlotId: Long?
         ): Long {
             val id = nextLogId++
             logs.value = logs.value + AttendanceLog(
@@ -288,7 +347,9 @@ class AttendanceViewModelTest {
                 date = date,
                 startTime = startTime,
                 endTime = endTime,
-                status = status
+                status = status,
+                isExtra = isExtra,
+                scheduleSlotId = scheduleSlotId
             )
             applyDelta(subjectId, deltaFor(status), sign = 1)
             return id
@@ -300,7 +361,9 @@ class AttendanceViewModelTest {
             startTime: String,
             endTime: String,
             status: AttendanceStatus,
-            existingLogId: Long?
+            existingLogId: Long?,
+            isExtra: Boolean,
+            scheduleSlotId: Long?
         ): Long {
             val existing = existingLogId?.let { id -> logs.value.firstOrNull { it.id == id } }
                 ?: logs.value.firstOrNull {
@@ -310,7 +373,7 @@ class AttendanceViewModelTest {
                         it.endTime == endTime
                 }
             return if (existing == null) {
-                recordAttendance(subjectId, date, startTime, endTime, status)
+                recordAttendance(subjectId, date, startTime, endTime, status, isExtra, scheduleSlotId)
             } else {
                 updateLogStatus(existing.id, status)
                 existing.id

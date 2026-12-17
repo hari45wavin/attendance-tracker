@@ -39,16 +39,42 @@ class RoomAttendanceRepository(
     override fun observeSchedulesForDay(dayOfWeek: Int): Flow<List<WeeklySchedule>> =
         weeklyScheduleDao.observeSchedulesForDay(dayOfWeek)
 
-    override suspend fun addSubject(name: String, targetPercentage: Float): Long =
-        subjectDao.insertSubject(
+    override suspend fun addSubject(
+        name: String,
+        targetPercentage: Float,
+        initialAttended: Int,
+        initialTotal: Int,
+        initialCancelled: Int
+    ): Long {
+        val safeTotal = initialTotal.coerceAtLeast(0)
+        val safeAttended = initialAttended.coerceIn(0, safeTotal)
+        val safeCancelled = initialCancelled.coerceAtLeast(0)
+        val id = subjectDao.insertSubject(
             Subject(
                 name = name.trim(),
-                targetPercentage = targetPercentage
+                targetPercentage = targetPercentage,
+                initialAttended = safeAttended,
+                initialTotal = safeTotal,
+                initialCancelled = safeCancelled
             )
         )
+        onAttendanceChanged?.invoke()
+        return id
+    }
 
     override suspend fun updateSubject(subject: Subject) {
-        subjectDao.updateSubject(subject)
+        val safeTotal = subject.initialTotal.coerceAtLeast(0)
+        val safeAttended = subject.initialAttended.coerceIn(0, safeTotal)
+        val safeCancelled = subject.initialCancelled.coerceAtLeast(0)
+        subjectDao.updateSubject(
+            subject.copy(
+                name = subject.name.trim(),
+                initialAttended = safeAttended,
+                initialTotal = safeTotal,
+                initialCancelled = safeCancelled
+            )
+        )
+        onAttendanceChanged?.invoke()
     }
 
     override suspend fun deleteSubject(subject: Subject) {
@@ -85,7 +111,9 @@ class RoomAttendanceRepository(
         date: String,
         startTime: String,
         endTime: String,
-        status: AttendanceStatus
+        status: AttendanceStatus,
+        isExtra: Boolean,
+        scheduleSlotId: Long?
     ): Long {
         val logId = database.withTransaction {
             val id = attendanceLogDao.insertLog(
@@ -94,7 +122,9 @@ class RoomAttendanceRepository(
                     date = date,
                     startTime = startTime,
                     endTime = endTime,
-                    status = status
+                    status = status,
+                    isExtra = isExtra,
+                    scheduleSlotId = scheduleSlotId
                 )
             )
             val delta = status.toCountDelta()
@@ -119,7 +149,9 @@ class RoomAttendanceRepository(
         startTime: String,
         endTime: String,
         status: AttendanceStatus,
-        existingLogId: Long?
+        existingLogId: Long?,
+        isExtra: Boolean,
+        scheduleSlotId: Long?
     ): Long {
         val id = database.withTransaction {
             val existing = existingLogId?.let { attendanceLogDao.getLogById(it) }
@@ -132,7 +164,9 @@ class RoomAttendanceRepository(
                         date = date,
                         startTime = startTime,
                         endTime = endTime,
-                        status = status
+                        status = status,
+                        isExtra = isExtra,
+                        scheduleSlotId = scheduleSlotId
                     )
                 )
                 val delta = status.toCountDelta()

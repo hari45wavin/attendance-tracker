@@ -48,11 +48,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.hariom.attendancetracker.data.local.AttendanceStatus
 import com.hariom.attendancetracker.data.local.Subject
+import com.hariom.attendancetracker.domain.AttendanceCalculator
 import com.hariom.attendancetracker.ui.viewmodel.AttendanceLogUiModel
 import com.hariom.attendancetracker.ui.viewmodel.AttendanceUiState
 import com.hariom.attendancetracker.ui.viewmodel.SubjectAttendanceUiModel
 import com.hariom.attendancetracker.ui.viewmodel.TodayClassUiModel
 import java.util.Locale
+import kotlin.math.roundToInt
 
 @Composable
 fun DashboardScreen(
@@ -64,11 +66,13 @@ fun DashboardScreen(
     onMarkTodayClass: (TodayClassUiModel, AttendanceStatus) -> Unit,
     onUpdateLogStatus: (Long, AttendanceStatus) -> Unit,
     onDeleteLog: (AttendanceLogUiModel) -> Unit,
+    onUpdateSubject: (Subject, String, Int, Int, Int, Int) -> Unit,
     onDeleteSubject: (Subject) -> Unit,
     onOpenImport: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     var editingLog by remember { mutableStateOf<AttendanceLogUiModel?>(null) }
+    var editingSubject by remember { mutableStateOf<Subject?>(null) }
     var permissionBannerDismissed by remember { mutableStateOf(false) }
     val logsBySubjectId = remember(uiState.logs) {
         uiState.logs.groupBy { it.log.subjectId }
@@ -200,6 +204,7 @@ fun DashboardScreen(
                     item = subjectItem,
                     subjectLogs = logsBySubjectId[subjectItem.subject.id].orEmpty(),
                     onTapLog = { logItem -> editingLog = logItem },
+                    onEditSubject = { editingSubject = subjectItem.subject },
                     onDeleteSubject = { onDeleteSubject(subjectItem.subject) }
                 )
             }
@@ -259,6 +264,24 @@ fun DashboardScreen(
             }
         )
     }
+
+    editingSubject?.let { targetSubject ->
+        SubjectFormDialog(
+            existingSubject = targetSubject,
+            onDismiss = { editingSubject = null },
+            onConfirm = { name, targetPct, initialAttended, initialTotal, initialCancelled ->
+                onUpdateSubject(
+                    targetSubject,
+                    name,
+                    targetPct,
+                    initialAttended,
+                    initialTotal,
+                    initialCancelled
+                )
+                editingSubject = null
+            }
+        )
+    }
 }
 
 @Composable
@@ -277,18 +300,20 @@ private fun DashboardOverallCard(uiState: AttendanceUiState) {
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = if (uiState.totalEffectiveClasses > 0) {
-                    String.format(Locale.US, "%.1f%%", uiState.overallPercentage)
-                } else {
-                    "No classes held yet"
-                },
+                text = uiState.overallPercentage?.let {
+                    String.format(Locale.US, "%.1f%%", it)
+                } ?: "—",
                 style = MaterialTheme.typography.headlineMedium,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onPrimaryContainer
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = "${uiState.totalAttended} / ${uiState.totalEffectiveClasses} effective classes attended",
+                text = if (uiState.totalEffectiveClasses > 0) {
+                    "${uiState.totalAttended} / ${uiState.totalEffectiveClasses} conducted classes attended"
+                } else {
+                    "No classes yet"
+                },
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onPrimaryContainer
             )
@@ -479,20 +504,33 @@ private fun DashboardSubjectCard(
     item: SubjectAttendanceUiModel,
     subjectLogs: List<AttendanceLogUiModel>,
     onTapLog: (AttendanceLogUiModel) -> Unit,
+    onEditSubject: () -> Unit,
     onDeleteSubject: () -> Unit
 ) {
     var expanded by remember { mutableStateOf(false) }
     val subject = item.subject
-    val percentageText = if (item.effectiveClasses > 0) {
-        String.format(Locale.US, "%.1f%%", item.attendancePercentage)
-    } else {
-        "--%"
+    val percentageText = item.attendancePercentage?.let {
+        String.format(Locale.US, "%.1f%%", it)
+    } ?: "—"
+
+    val progressColor = when (item.status) {
+        AttendanceCalculator.Status.NoClasses -> MaterialTheme.colorScheme.outline
+        is AttendanceCalculator.Status.SafeToSkip -> MaterialTheme.colorScheme.primary
+        is AttendanceCalculator.Status.NeedToAttend,
+        AttendanceCalculator.Status.TargetUnreachable -> MaterialTheme.colorScheme.error
     }
 
-    val progressColor = when {
-        item.effectiveClasses == 0 -> MaterialTheme.colorScheme.outline
-        item.isOnTrack -> MaterialTheme.colorScheme.primary
-        else -> MaterialTheme.colorScheme.error
+    val statusBadgeContainer = when (item.status) {
+        AttendanceCalculator.Status.NoClasses -> MaterialTheme.colorScheme.surfaceVariant
+        is AttendanceCalculator.Status.SafeToSkip -> MaterialTheme.colorScheme.primaryContainer
+        is AttendanceCalculator.Status.NeedToAttend,
+        AttendanceCalculator.Status.TargetUnreachable -> MaterialTheme.colorScheme.errorContainer
+    }
+    val statusBadgeContent = when (item.status) {
+        AttendanceCalculator.Status.NoClasses -> MaterialTheme.colorScheme.onSurfaceVariant
+        is AttendanceCalculator.Status.SafeToSkip -> MaterialTheme.colorScheme.onPrimaryContainer
+        is AttendanceCalculator.Status.NeedToAttend,
+        AttendanceCalculator.Status.TargetUnreachable -> MaterialTheme.colorScheme.onErrorContainer
     }
 
     Card(modifier = Modifier.fillMaxWidth()) {
@@ -509,9 +547,9 @@ private fun DashboardSubjectCard(
                         fontWeight = FontWeight.SemiBold
                     )
                     Text(
-                        text = "Target: ${subject.targetPercentage.toInt()}% • " +
-                            "${subject.attendedClasses}/${item.effectiveClasses} attended " +
-                            "(${subject.cancelledClasses} cancelled)",
+                        text = "Target: ${subject.targetPercentage.roundToInt()}% • " +
+                            "${item.attendedTotal}/${item.effectiveClasses} attended " +
+                            "(${item.cancelledTotal} cancelled)",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -522,6 +560,12 @@ private fun DashboardSubjectCard(
                     fontWeight = FontWeight.Bold,
                     color = progressColor
                 )
+                IconButton(onClick = onEditSubject) {
+                    Icon(
+                        imageVector = Icons.Default.Edit,
+                        contentDescription = "Edit ${subject.name}"
+                    )
+                }
                 IconButton(onClick = onDeleteSubject) {
                     Icon(
                         imageVector = Icons.Default.Delete,
@@ -530,9 +574,23 @@ private fun DashboardSubjectCard(
                 }
             }
 
+            Spacer(modifier = Modifier.height(6.dp))
+            Surface(
+                color = statusBadgeContainer,
+                shape = MaterialTheme.shapes.small
+            ) {
+                Text(
+                    text = item.statusReadout,
+                    color = statusBadgeContent,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                )
+            }
+
             Spacer(modifier = Modifier.height(8.dp))
             LinearProgressIndicator(
-                progress = { (item.attendancePercentage / 100f).coerceIn(0f, 1f) },
+                progress = { ((item.attendancePercentage ?: 0.0) / 100.0).toFloat().coerceIn(0f, 1f) },
                 color = progressColor,
                 modifier = Modifier.fillMaxWidth()
             )

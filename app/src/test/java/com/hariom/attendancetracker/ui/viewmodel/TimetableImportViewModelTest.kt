@@ -224,7 +224,13 @@ class TimetableImportViewModelTest {
         override fun observeLogsForDate(date: String): Flow<List<AttendanceLog>> = emptyFlow()
         override fun observeAllSchedules(): Flow<List<WeeklySchedule>> = emptyFlow()
         override fun observeSchedulesForDay(dayOfWeek: Int): Flow<List<WeeklySchedule>> = emptyFlow()
-        override suspend fun addSubject(name: String, targetPercentage: Float): Long = 1L
+        override suspend fun addSubject(
+            name: String,
+            targetPercentage: Float,
+            initialAttended: Int,
+            initialTotal: Int,
+            initialCancelled: Int
+        ): Long = 1L
         override suspend fun updateSubject(subject: Subject) = Unit
         override suspend fun deleteSubject(subject: Subject) = Unit
         override suspend fun addSchedule(
@@ -239,7 +245,9 @@ class TimetableImportViewModelTest {
             date: String,
             startTime: String,
             endTime: String,
-            status: AttendanceStatus
+            status: AttendanceStatus,
+            isExtra: Boolean,
+            scheduleSlotId: Long?
         ): Long = 1L
         override suspend fun markSlotAttendance(
             subjectId: Long,
@@ -247,7 +255,9 @@ class TimetableImportViewModelTest {
             startTime: String,
             endTime: String,
             status: AttendanceStatus,
-            existingLogId: Long?
+            existingLogId: Long?,
+            isExtra: Boolean,
+            scheduleSlotId: Long?
         ): Long = 1L
         override suspend fun updateLogStatus(logId: Long, newStatus: AttendanceStatus) = Unit
         override suspend fun deleteLog(log: AttendanceLog) = Unit

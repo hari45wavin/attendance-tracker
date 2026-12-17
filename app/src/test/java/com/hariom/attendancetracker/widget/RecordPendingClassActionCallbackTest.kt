@@ -30,19 +30,35 @@ class RecordPendingClassActionCallbackTest {
             override fun observeLogsForDate(date: String): Flow<List<AttendanceLog>> = emptyFlow()
             override fun observeAllSchedules(): Flow<List<WeeklySchedule>> = emptyFlow()
             override fun observeSchedulesForDay(dayOfWeek: Int): Flow<List<WeeklySchedule>> = emptyFlow()
-            override suspend fun addSubject(name: String, targetPercentage: Float): Long = 1L
+            override suspend fun addSubject(
+                name: String,
+                targetPercentage: Float,
+                initialAttended: Int,
+                initialTotal: Int,
+                initialCancelled: Int
+            ): Long = 1L
             override suspend fun updateSubject(subject: Subject) = Unit
             override suspend fun deleteSubject(subject: Subject) = Unit
             override suspend fun addSchedule(dayOfWeek: Int, subjectId: Long, startTime: String, endTime: String): Long = 1L
             override suspend fun deleteSchedule(schedule: WeeklySchedule) = Unit
-            override suspend fun recordAttendance(subjectId: Long, date: String, startTime: String, endTime: String, status: AttendanceStatus): Long = 1L
+            override suspend fun recordAttendance(
+                subjectId: Long,
+                date: String,
+                startTime: String,
+                endTime: String,
+                status: AttendanceStatus,
+                isExtra: Boolean,
+                scheduleSlotId: Long?
+            ): Long = 1L
             override suspend fun markSlotAttendance(
                 subjectId: Long,
                 date: String,
                 startTime: String,
                 endTime: String,
                 status: AttendanceStatus,
-                existingLogId: Long?
+                existingLogId: Long?,
+                isExtra: Boolean,
+                scheduleSlotId: Long?
             ): Long {
                 recordedLogId = existingLogId
                 recordedStatus = status

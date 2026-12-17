@@ -22,12 +22,16 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 /**
- * UI projection for a [Subject] with its live attendance percentage.
+ * UI projection for a [Subject] with its live attendance percentage and bunk/recovery status.
  */
 data class SubjectAttendanceUiModel(
     val subject: Subject,
+    val attendedTotal: Int,
     val effectiveClasses: Int,
-    val attendancePercentage: Float,
+    val cancelledTotal: Int,
+    val attendancePercentage: Double?,
+    val status: AttendanceCalculator.Status,
+    val statusReadout: String,
     val isOnTrack: Boolean
 )
 
@@ -71,7 +75,7 @@ data class AttendanceUiState(
     val subjects: List<SubjectAttendanceUiModel> = emptyList(),
     val schedules: List<WeeklyScheduleUiModel> = emptyList(),
     val logs: List<AttendanceLogUiModel> = emptyList(),
-    val overallPercentage: Float = 0f,
+    val overallPercentage: Double? = null,
     val totalAttended: Int = 0,
     val totalEffectiveClasses: Int = 0
 )
@@ -90,37 +94,32 @@ class AttendanceViewModel(
         repository.observeAllLogs()
     ) { subjects, schedules, logs ->
         val subjectNameById = subjects.associate { it.id to it.name }
+        val logsBySubjectId = logs.groupBy { it.subjectId }
 
         val subjectModels = subjects.map { subject ->
-            val effective = AttendanceCalculator.effectiveClasses(
-                totalClasses = subject.totalClasses,
-                cancelledClasses = subject.cancelledClasses
-            )
-            val percentage = AttendanceCalculator.calculatePercentage(
-                attendedClasses = subject.attendedClasses,
-                totalClasses = subject.totalClasses,
-                cancelledClasses = subject.cancelledClasses
+            val summary = AttendanceCalculator.calculateForSubject(
+                subject = subject,
+                logs = logsBySubjectId[subject.id].orEmpty()
             )
             SubjectAttendanceUiModel(
                 subject = subject,
-                effectiveClasses = effective,
-                attendancePercentage = percentage,
-                isOnTrack = effective > 0 && percentage >= subject.targetPercentage
+                attendedTotal = summary.attendedTotal,
+                effectiveClasses = summary.conductedTotal,
+                cancelledTotal = summary.cancelledTotal,
+                attendancePercentage = summary.percentage,
+                status = summary.status,
+                statusReadout = AttendanceCalculator.formatStatusReadout(summary.status),
+                isOnTrack = summary.isOnTrack
             )
         }
 
-        val totalAttended = subjects.sumOf { it.attendedClasses }
-        val totalClasses = subjects.sumOf { it.totalClasses }
-        val totalCancelled = subjects.sumOf { it.cancelledClasses }
-        val totalEffective = AttendanceCalculator.effectiveClasses(
-            totalClasses = totalClasses,
-            cancelledClasses = totalCancelled
-        )
-        val overallPercentage = AttendanceCalculator.calculatePercentage(
-            attendedClasses = totalAttended,
-            totalClasses = totalClasses,
-            cancelledClasses = totalCancelled
-        )
+        val totalAttended = subjectModels.sumOf { it.attendedTotal }
+        val totalEffective = subjectModels.sumOf { it.effectiveClasses }
+        val overallPercentage: Double? = if (totalEffective == 0) {
+            null
+        } else {
+            (totalAttended.toDouble() / totalEffective.toDouble()) * 100.0
+        }
 
         val today = todayProvider()
         val todayDateStr = today.toString()
@@ -135,9 +134,12 @@ class AttendanceViewModel(
             .map { slot ->
                 val matchingLog = todayLogs.firstOrNull { log ->
                     log.id !in matchedLogIds &&
-                        log.subjectId == slot.subjectId &&
-                        log.startTime == slot.startTime &&
-                        log.endTime == slot.endTime
+                        (log.scheduleSlotId == slot.id ||
+                            (log.scheduleSlotId == null &&
+                                !log.isExtra &&
+                                log.subjectId == slot.subjectId &&
+                                log.startTime == slot.startTime &&
+                                log.endTime == slot.endTime))
                 }
                 if (matchingLog != null) {
                     matchedLogIds += matchingLog.id
@@ -196,12 +198,54 @@ class AttendanceViewModel(
         initialValue = AttendanceUiState()
     )
 
-    fun addSubject(name: String, targetPercentage: Float = 75.0f) {
+    fun addSubject(
+        name: String,
+        targetPercentage: Float = 75.0f,
+        initialAttended: Int = 0,
+        initialTotal: Int = 0,
+        initialCancelled: Int = 0
+    ) {
         val trimmed = name.trim()
         if (trimmed.isEmpty()) return
-        val clampedTarget = targetPercentage.coerceIn(0f, 100f)
+        val clampedTarget = targetPercentage.toInt().coerceIn(1, 100).toFloat()
+        val safeTotal = initialTotal.coerceAtLeast(0)
+        val safeAttended = initialAttended.coerceIn(0, safeTotal)
+        val safeCancelled = initialCancelled.coerceAtLeast(0)
         viewModelScope.launch {
-            repository.addSubject(trimmed, clampedTarget)
+            repository.addSubject(
+                name = trimmed,
+                targetPercentage = clampedTarget,
+                initialAttended = safeAttended,
+                initialTotal = safeTotal,
+                initialCancelled = safeCancelled
+            )
+        }
+    }
+
+    fun updateSubject(
+        subject: Subject,
+        name: String,
+        targetPercentage: Int,
+        initialAttended: Int,
+        initialTotal: Int,
+        initialCancelled: Int
+    ) {
+        val trimmed = name.trim()
+        if (trimmed.isEmpty()) return
+        val clampedTarget = targetPercentage.coerceIn(1, 100).toFloat()
+        val safeTotal = initialTotal.coerceAtLeast(0)
+        val safeAttended = initialAttended.coerceIn(0, safeTotal)
+        val safeCancelled = initialCancelled.coerceAtLeast(0)
+        viewModelScope.launch {
+            repository.updateSubject(
+                subject.copy(
+                    name = trimmed,
+                    targetPercentage = clampedTarget,
+                    initialAttended = safeAttended,
+                    initialTotal = safeTotal,
+                    initialCancelled = safeCancelled
+                )
+            )
         }
     }
 
@@ -239,7 +283,9 @@ class AttendanceViewModel(
         status: AttendanceStatus,
         date: String = todayProvider().toString(),
         startTime: String = "09:00",
-        endTime: String = "10:00"
+        endTime: String = "10:00",
+        isExtra: Boolean = false,
+        scheduleSlotId: Long? = null
     ) {
         viewModelScope.launch {
             repository.recordAttendance(
@@ -247,7 +293,9 @@ class AttendanceViewModel(
                 date = date,
                 startTime = startTime,
                 endTime = endTime,
-                status = status
+                status = status,
+                isExtra = isExtra,
+                scheduleSlotId = scheduleSlotId
             )
         }
     }
@@ -260,7 +308,9 @@ class AttendanceViewModel(
                 startTime = item.startTime,
                 endTime = item.endTime,
                 status = status,
-                existingLogId = item.logId
+                existingLogId = item.logId,
+                isExtra = item.scheduleId == null,
+                scheduleSlotId = item.scheduleId
             )
         }
     }

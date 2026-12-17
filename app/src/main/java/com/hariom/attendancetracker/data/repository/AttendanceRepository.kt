@@ -34,7 +34,13 @@ interface AttendanceRepository {
     fun observeAllSchedules(): Flow<List<WeeklySchedule>>
     fun observeSchedulesForDay(dayOfWeek: Int): Flow<List<WeeklySchedule>>
 
-    suspend fun addSubject(name: String, targetPercentage: Float): Long
+    suspend fun addSubject(
+        name: String,
+        targetPercentage: Float,
+        initialAttended: Int = 0,
+        initialTotal: Int = 0,
+        initialCancelled: Int = 0
+    ): Long
     suspend fun updateSubject(subject: Subject)
     suspend fun deleteSubject(subject: Subject)
 
@@ -52,7 +58,9 @@ interface AttendanceRepository {
         date: String,
         startTime: String,
         endTime: String,
-        status: AttendanceStatus
+        status: AttendanceStatus,
+        isExtra: Boolean = false,
+        scheduleSlotId: Long? = null
     ): Long
 
     suspend fun markSlotAttendance(
@@ -61,7 +69,9 @@ interface AttendanceRepository {
         startTime: String,
         endTime: String,
         status: AttendanceStatus,
-        existingLogId: Long? = null
+        existingLogId: Long? = null,
+        isExtra: Boolean = false,
+        scheduleSlotId: Long? = null
     ): Long
 
     suspend fun updateLogStatus(logId: Long, newStatus: AttendanceStatus)
