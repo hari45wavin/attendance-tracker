@@ -129,6 +129,9 @@ fun AttendanceScreen(
     var canScheduleExactAlarms by remember {
         mutableStateOf(AlarmPermissionHelper.canScheduleExactAlarms(context))
     }
+    var isIgnoringBatteryOptimizations by remember {
+        mutableStateOf(AlarmPermissionHelper.isIgnoringBatteryOptimizations(context))
+    }
     var hasPromptedNotificationPermission by remember { mutableStateOf(false) }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
@@ -144,6 +147,8 @@ fun AttendanceScreen(
                 hasNotificationPermission = AlarmPermissionHelper.hasNotificationPermission(context)
                 val exactAllowed = AlarmPermissionHelper.canScheduleExactAlarms(context)
                 canScheduleExactAlarms = exactAllowed
+                isIgnoringBatteryOptimizations =
+                    AlarmPermissionHelper.isIgnoringBatteryOptimizations(context)
                 if (exactAllowed && alarmScheduler != null) {
                     coroutineScope.launch {
                         alarmScheduler.syncAllClassAlarms()
@@ -184,6 +189,10 @@ fun AttendanceScreen(
 
     val requestExactAlarmPermission = {
         context.startActivity(AlarmPermissionHelper.createExactAlarmSettingsIntent(context))
+    }
+
+    val openBatteryOptimizationSettings = {
+        context.startActivity(AlarmPermissionHelper.createBatteryOptimizationSettingsIntent(context))
     }
 
     val selectedSubjectItem = selectedSubjectId?.let { targetId ->
@@ -379,6 +388,7 @@ fun AttendanceScreen(
             importUiState = importUiState,
             hasNotificationPermission = hasNotificationPermission,
             canScheduleExactAlarms = canScheduleExactAlarms,
+            isIgnoringBatteryOptimizations = isIgnoringBatteryOptimizations,
             debugModeUnlocked = debugModeUnlocked,
             debugStatusMessage = debugStatusMessage,
             onUnlockDebugMode = { debugModeUnlocked = true },
@@ -430,6 +440,7 @@ fun AttendanceScreen(
             },
             onRequestNotificationPermission = requestNotificationPermission,
             onRequestExactAlarmPermission = requestExactAlarmPermission,
+            onOpenBatteryOptimizationSettings = openBatteryOptimizationSettings,
             onSaveApiKeys = { rawKeys, label ->
                 importViewModel.savePastedApiKeys(rawInput = rawKeys, customLabel = label)
             },

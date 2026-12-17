@@ -35,8 +35,16 @@ class ClassEndAlarmReceiver : BroadcastReceiver() {
             try {
                 val subject = app.database.subjectDao().getSubjectById(subjectId)
                 if (subject != null) {
+                    val resolvedSlotId = if (scheduleId > 0L) scheduleId else null
                     val existingLog = (if (logId > 0L) {
                         app.database.attendanceLogDao().getLogById(logId)
+                    } else {
+                        null
+                    }) ?: (if (resolvedSlotId != null) {
+                        app.database.attendanceLogDao().findLogForScheduleSlotAndDate(
+                            scheduleSlotId = resolvedSlotId,
+                            date = classDate
+                        )
                     } else {
                         null
                     }) ?: app.database.attendanceLogDao().findLogForSlot(
@@ -53,7 +61,7 @@ class ClassEndAlarmReceiver : BroadcastReceiver() {
                             endTime = endTime,
                             status = AttendanceStatus.PENDING,
                             isExtra = scheduleId <= 0L,
-                            scheduleSlotId = if (scheduleId > 0L) scheduleId else null
+                            scheduleSlotId = resolvedSlotId
                         )
                     }
 
@@ -64,7 +72,8 @@ class ClassEndAlarmReceiver : BroadcastReceiver() {
                             subjectName = subject.name,
                             date = classDate,
                             startTime = startTime,
-                            endTime = endTime
+                            endTime = endTime,
+                            scheduleSlotId = resolvedSlotId
                         )
                     }
                 }

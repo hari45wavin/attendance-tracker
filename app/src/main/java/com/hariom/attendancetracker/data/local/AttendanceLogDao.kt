@@ -99,7 +99,20 @@ interface AttendanceLogDao {
     @Query(
         """
         SELECT * FROM attendance_logs
-        WHERE subjectId = :subjectId AND date = :date AND startTime = :startTime AND endTime = :endTime
+        WHERE scheduleSlotId = :scheduleSlotId AND date = :date AND isExtra = 0
+        ORDER BY id DESC
+        LIMIT 1
+        """
+    )
+    suspend fun findLogForScheduleSlotAndDate(
+        scheduleSlotId: Long,
+        date: String
+    ): AttendanceLog?
+
+    @Query(
+        """
+        SELECT * FROM attendance_logs
+        WHERE subjectId = :subjectId AND date = :date AND startTime = :startTime AND endTime = :endTime AND isExtra = 0
         ORDER BY id DESC
         LIMIT 1
         """

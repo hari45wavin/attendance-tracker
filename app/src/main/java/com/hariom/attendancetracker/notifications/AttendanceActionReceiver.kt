@@ -23,6 +23,7 @@ class AttendanceActionReceiver : BroadcastReceiver() {
 
         val notificationId = intent.getIntExtra(EXTRA_NOTIFICATION_ID, -1)
         val subjectId = intent.getLongExtra(EXTRA_SUBJECT_ID, -1L)
+        val scheduleSlotId = intent.getLongExtra(EXTRA_SCHEDULE_SLOT_ID, -1L).takeIf { it > 0L }
         val date = intent.getStringExtra(EXTRA_DATE) ?: return
         val startTime = intent.getStringExtra(EXTRA_START_TIME) ?: return
         val endTime = intent.getStringExtra(EXTRA_END_TIME) ?: return
@@ -42,6 +43,7 @@ class AttendanceActionReceiver : BroadcastReceiver() {
                     startTime = startTime,
                     endTime = endTime,
                     status = status,
+                    scheduleSlotId = scheduleSlotId,
                     dismissNotification = {
                         AttendanceNotificationHelper.dismissNotification(context, notificationId)
                     }
@@ -59,6 +61,7 @@ class AttendanceActionReceiver : BroadcastReceiver() {
         startTime: String,
         endTime: String,
         status: AttendanceStatus,
+        scheduleSlotId: Long? = null,
         dismissNotification: () -> Unit
     ) {
         repository.markSlotAttendance(
@@ -66,7 +69,9 @@ class AttendanceActionReceiver : BroadcastReceiver() {
             date = date,
             startTime = startTime,
             endTime = endTime,
-            status = status
+            status = status,
+            isExtra = scheduleSlotId == null,
+            scheduleSlotId = scheduleSlotId
         )
         dismissNotification()
     }
@@ -76,6 +81,7 @@ class AttendanceActionReceiver : BroadcastReceiver() {
             "com.hariom.attendancetracker.ACTION_RECORD_ATTENDANCE"
         const val EXTRA_NOTIFICATION_ID = "extra_notification_id"
         const val EXTRA_SUBJECT_ID = "extra_subject_id"
+        const val EXTRA_SCHEDULE_SLOT_ID = "extra_schedule_slot_id"
         const val EXTRA_DATE = "extra_date"
         const val EXTRA_START_TIME = "extra_start_time"
         const val EXTRA_END_TIME = "extra_end_time"

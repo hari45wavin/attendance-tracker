@@ -47,7 +47,8 @@ object AttendanceNotificationHelper {
         subjectName: String,
         date: String,
         startTime: String,
-        endTime: String
+        endTime: String,
+        scheduleSlotId: Long? = null
     ) {
         if (!AlarmPermissionHelper.hasNotificationPermission(context)) {
             return
@@ -81,7 +82,8 @@ object AttendanceNotificationHelper {
             date = date,
             startTime = startTime,
             endTime = endTime,
-            status = AttendanceStatus.PRESENT
+            status = AttendanceStatus.PRESENT,
+            scheduleSlotId = scheduleSlotId
         )
         val noAction = buildAction(
             context = context,
@@ -92,7 +94,8 @@ object AttendanceNotificationHelper {
             date = date,
             startTime = startTime,
             endTime = endTime,
-            status = AttendanceStatus.ABSENT
+            status = AttendanceStatus.ABSENT,
+            scheduleSlotId = scheduleSlotId
         )
         val cancelledAction = buildAction(
             context = context,
@@ -103,7 +106,8 @@ object AttendanceNotificationHelper {
             date = date,
             startTime = startTime,
             endTime = endTime,
-            status = AttendanceStatus.CANCELLED
+            status = AttendanceStatus.CANCELLED,
+            scheduleSlotId = scheduleSlotId
         )
 
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
@@ -167,7 +171,8 @@ object AttendanceNotificationHelper {
         date: String,
         startTime: String,
         endTime: String,
-        status: AttendanceStatus
+        status: AttendanceStatus,
+        scheduleSlotId: Long? = null
     ): NotificationCompat.Action {
         val intent = Intent(context, AttendanceActionReceiver::class.java).apply {
             action = AttendanceActionReceiver.ACTION_RECORD_ATTENDANCE
@@ -178,6 +183,9 @@ object AttendanceNotificationHelper {
             putExtra(AttendanceActionReceiver.EXTRA_START_TIME, startTime)
             putExtra(AttendanceActionReceiver.EXTRA_END_TIME, endTime)
             putExtra(AttendanceActionReceiver.EXTRA_STATUS, status.name)
+            if (scheduleSlotId != null && scheduleSlotId > 0L) {
+                putExtra(AttendanceActionReceiver.EXTRA_SCHEDULE_SLOT_ID, scheduleSlotId)
+            }
         }
         val requestCode = (notificationId * 10) + requestOffset
         val pendingIntent = PendingIntent.getBroadcast(

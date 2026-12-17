@@ -403,6 +403,51 @@ class AttendanceViewModelTest {
         assertEquals(1, targetRepo.observeAllLogs().first().size)
     }
 
+    @Test
+    fun markClassAttendance_preventsDuplicateScheduledSlotLogsWhileAllowingMultipleExtras() = runTest(testDispatcher) {
+        val repository = FakeAttendanceRepository()
+        val viewModel = AttendanceViewModel(
+            repository = repository,
+            todayProvider = { LocalDate.of(2026, 12, 17) }
+        )
+        val subjectId = repository.addSubject("Systems", 75f)
+        val slotId = repository.addSchedule(dayOfWeek = 4, subjectId = subjectId, startTime = "09:00", endTime = "10:00")
+
+        // Simulate alarm creating a PENDING log, then user marking PRESENT via queue/notification
+        val firstLogId = repository.markSlotAttendance(
+            subjectId = subjectId,
+            date = "2026-12-17",
+            startTime = "09:00",
+            endTime = "10:00",
+            status = AttendanceStatus.PENDING,
+            isExtra = false,
+            scheduleSlotId = slotId
+        )
+        val secondLogId = repository.recordAttendance(
+            subjectId = subjectId,
+            date = "2026-12-17",
+            startTime = "09:15",
+            endTime = "10:15",
+            status = AttendanceStatus.PRESENT,
+            isExtra = false,
+            scheduleSlotId = slotId
+        )
+
+        val scheduledLogs = repository.observeLogsForDate("2026-12-17").first()
+        assertEquals(firstLogId, secondLogId)
+        assertEquals(1, scheduledLogs.size)
+        assertEquals(AttendanceStatus.PRESENT, scheduledLogs.single().status)
+
+        // Multiple extra classes on the same date/time remain unrestricted
+        viewModel.addExtraClass(subjectId, "2026-12-17", "14:00", "15:00", AttendanceStatus.PRESENT)
+        viewModel.addExtraClass(subjectId, "2026-12-17", "14:00", "15:00", AttendanceStatus.PRESENT)
+        advanceUntilIdle()
+
+        val allLogs = repository.observeLogsForDate("2026-12-17").first()
+        assertEquals(3, allLogs.size)
+        assertEquals(2, allLogs.count { it.isExtra })
+    }
+
     private class FakeAttendanceRepository : AttendanceRepository {
         private var nextSubjectId = 1L
         private var nextScheduleId = 1L
@@ -493,6 +538,18 @@ class AttendanceViewModelTest {
             isExtra: Boolean,
             scheduleSlotId: Long?
         ): Long {
+            if (!isExtra && scheduleSlotId != null) {
+                return markSlotAttendance(
+                    subjectId = subjectId,
+                    date = date,
+                    startTime = startTime,
+                    endTime = endTime,
+                    status = status,
+                    existingLogId = null,
+                    isExtra = false,
+                    scheduleSlotId = scheduleSlotId
+                )
+            }
             val id = nextLogId++
             logs.value = logs.value + AttendanceLog(
                 id = id,
@@ -519,14 +576,40 @@ class AttendanceViewModelTest {
             scheduleSlotId: Long?
         ): Long {
             val existing = existingLogId?.let { id -> logs.value.firstOrNull { it.id == id } }
-                ?: logs.value.firstOrNull {
-                    it.subjectId == subjectId &&
-                        it.date == date &&
-                        it.startTime == startTime &&
-                        it.endTime == endTime
+                ?: if (!isExtra && scheduleSlotId != null) {
+                    logs.value.firstOrNull {
+                        it.scheduleSlotId == scheduleSlotId &&
+                            it.date == date &&
+                            !it.isExtra
+                    }
+                } else {
+                    null
+                }
+                ?: if (!isExtra) {
+                    logs.value.firstOrNull {
+                        it.subjectId == subjectId &&
+                            it.date == date &&
+                            it.startTime == startTime &&
+                            it.endTime == endTime &&
+                            !it.isExtra
+                    }
+                } else {
+                    null
                 }
             return if (existing == null) {
-                recordAttendance(subjectId, date, startTime, endTime, status, isExtra, scheduleSlotId)
+                val id = nextLogId++
+                logs.value = logs.value + AttendanceLog(
+                    id = id,
+                    subjectId = subjectId,
+                    date = date,
+                    startTime = startTime,
+                    endTime = endTime,
+                    status = status,
+                    isExtra = isExtra,
+                    scheduleSlotId = scheduleSlotId
+                )
+                applyDelta(subjectId, deltaFor(status), sign = 1)
+                id
             } else {
                 updateLogStatus(existing.id, status)
                 existing.id

@@ -61,7 +61,8 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
             // Fall back to debug signing when release keystore env vars are absent
             // so CI/local release APKs remain sideload-installable on Android.
             signingConfig = if (hasReleaseSigning) {

@@ -7,6 +7,8 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -74,12 +76,13 @@ import kotlinx.coroutines.withContext
 
 private const val DEBUG_MODE_UNLOCK_TAPS = 5
 
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
 fun SettingsDialog(
     importUiState: TimetableImportUiState,
     hasNotificationPermission: Boolean,
     canScheduleExactAlarms: Boolean,
+    isIgnoringBatteryOptimizations: Boolean = true,
     debugModeUnlocked: Boolean,
     debugStatusMessage: String?,
     onUnlockDebugMode: () -> Unit,
@@ -88,6 +91,7 @@ fun SettingsDialog(
     onTriggerDebugSlotEditTest: () -> Unit = {},
     onRequestNotificationPermission: () -> Unit,
     onRequestExactAlarmPermission: () -> Unit,
+    onOpenBatteryOptimizationSettings: () -> Unit = {},
     onSaveApiKeys: (rawKeys: String, label: String) -> Boolean,
     onSelectSavedKey: (String) -> Unit,
     onDeleteSavedKey: (String) -> Unit,
@@ -213,7 +217,7 @@ fun SettingsDialog(
                     }
                 }
 
-                // 1. Notifications & Exact Alarms
+                // 1. Notification Reliability (Notifications, Exact Alarms & Battery Saver)
                 Card(
                     colors = CardDefaults.cardColors(
                         containerColor = MaterialTheme.colorScheme.surfaceVariant
@@ -234,29 +238,39 @@ fun SettingsDialog(
                                 modifier = Modifier.size(18.dp)
                             )
                             Text(
-                                text = "Reminders & Alarms",
+                                text = "Notification Reliability",
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.SemiBold
                             )
                         }
                         Text(
                             text = "Notifications: ${if (hasNotificationPermission) "Allowed" else "Not granted"}\n" +
-                                "Exact Alarms: ${if (canScheduleExactAlarms) "Enabled" else "Fallback (standard)"}",
+                                "Exact Alarms: ${if (canScheduleExactAlarms) "Enabled" else "Fallback (standard)"}\n" +
+                                "Battery Saver: ${if (isIgnoringBatteryOptimizations) "Unrestricted" else "Restricted / Optimized"}",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        if (!hasNotificationPermission || !canScheduleExactAlarms) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                if (!hasNotificationPermission) {
-                                    OutlinedButton(onClick = onRequestNotificationPermission) {
-                                        Text("Allow Notifications")
-                                    }
+                        Text(
+                            text = "Tip: Set Battery usage to Unrestricted and allow background activity so class-end reminders are not delayed by OEM power savers.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            if (!hasNotificationPermission) {
+                                OutlinedButton(onClick = onRequestNotificationPermission) {
+                                    Text("Allow Notifications")
                                 }
-                                if (!canScheduleExactAlarms) {
-                                    OutlinedButton(onClick = onRequestExactAlarmPermission) {
-                                        Text("Exact Alarms")
-                                    }
+                            }
+                            if (!canScheduleExactAlarms) {
+                                OutlinedButton(onClick = onRequestExactAlarmPermission) {
+                                    Text("Exact Alarms")
                                 }
+                            }
+                            OutlinedButton(onClick = onOpenBatteryOptimizationSettings) {
+                                Text("Battery Settings")
                             }
                         }
                     }

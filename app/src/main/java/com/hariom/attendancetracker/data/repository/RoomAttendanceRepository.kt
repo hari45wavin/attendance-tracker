@@ -157,6 +157,18 @@ class RoomAttendanceRepository(
         isExtra: Boolean,
         scheduleSlotId: Long?
     ): Long {
+        if (!isExtra && scheduleSlotId != null) {
+            return markSlotAttendance(
+                subjectId = subjectId,
+                date = date,
+                startTime = startTime,
+                endTime = endTime,
+                status = status,
+                existingLogId = null,
+                isExtra = false,
+                scheduleSlotId = scheduleSlotId
+            )
+        }
         val insertedLog = AttendanceLog(
             subjectId = subjectId,
             date = date,
@@ -203,7 +215,19 @@ class RoomAttendanceRepository(
     ): Long {
         val id = database.withTransaction {
             val existing = existingLogId?.let { attendanceLogDao.getLogById(it) }
-                ?: attendanceLogDao.findLogForSlot(subjectId, date, startTime, endTime)
+                ?: if (!isExtra && scheduleSlotId != null) {
+                    attendanceLogDao.findLogForScheduleSlotAndDate(
+                        scheduleSlotId = scheduleSlotId,
+                        date = date
+                    )
+                } else {
+                    null
+                }
+                ?: if (!isExtra) {
+                    attendanceLogDao.findLogForSlot(subjectId, date, startTime, endTime)
+                } else {
+                    null
+                }
 
             if (existing == null) {
                 val newId = attendanceLogDao.insertLog(
@@ -228,16 +252,24 @@ class RoomAttendanceRepository(
                 }
                 newId
             } else {
-                if (existing.status != status) {
+                val resolvedSlotId = existing.scheduleSlotId ?: scheduleSlotId
+                if (existing.status != status || existing.scheduleSlotId != resolvedSlotId) {
                     val oldDelta = existing.status.toCountDelta()
                     val newDelta = status.toCountDelta()
-                    attendanceLogDao.updateLog(existing.copy(status = status))
-                    subjectDao.adjustClassCounts(
-                        subjectId = existing.subjectId,
-                        totalDelta = newDelta.total - oldDelta.total,
-                        attendedDelta = newDelta.attended - oldDelta.attended,
-                        cancelledDelta = newDelta.cancelled - oldDelta.cancelled
+                    attendanceLogDao.updateLog(
+                        existing.copy(
+                            status = status,
+                            scheduleSlotId = resolvedSlotId
+                        )
                     )
+                    if (oldDelta != newDelta) {
+                        subjectDao.adjustClassCounts(
+                            subjectId = existing.subjectId,
+                            totalDelta = newDelta.total - oldDelta.total,
+                            attendedDelta = newDelta.attended - oldDelta.attended,
+                            cancelledDelta = newDelta.cancelled - oldDelta.cancelled
+                        )
+                    }
                 }
                 existing.id
             }
