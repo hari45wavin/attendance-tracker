@@ -55,6 +55,8 @@ import java.util.Locale
 @Composable
 fun ExtraClassBottomSheet(
     subjects: List<SubjectAttendanceUiModel>,
+    initialSubjectId: Long? = null,
+    initialDate: LocalDate? = null,
     onDismiss: () -> Unit,
     onSave: (
         subjectId: Long,
@@ -65,13 +67,16 @@ fun ExtraClassBottomSheet(
     ) -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var selectedSubjectId by remember(subjects) {
-        mutableStateOf(subjects.firstOrNull()?.subject?.id)
+    var selectedSubjectId by remember(subjects, initialSubjectId) {
+        mutableStateOf(
+            initialSubjectId?.takeIf { id -> subjects.any { it.subject.id == id } }
+                ?: subjects.firstOrNull()?.subject?.id
+        )
     }
     var subjectExpanded by remember { mutableStateOf(false) }
 
     val now = remember { ZonedDateTime.now() }
-    var selectedDate by remember { mutableStateOf(now.toLocalDate()) }
+    var selectedDate by remember(initialDate) { mutableStateOf(initialDate ?: now.toLocalDate()) }
     var showDatePicker by remember { mutableStateOf(false) }
 
     val defaultStart = remember {

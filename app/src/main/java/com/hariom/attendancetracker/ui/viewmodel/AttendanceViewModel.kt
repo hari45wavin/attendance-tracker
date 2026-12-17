@@ -13,8 +13,10 @@ import com.hariom.attendancetracker.notifications.DebugClassAlarmResult
 import com.hariom.attendancetracker.notifications.DebugSlotEditTestResult
 import com.hariom.attendancetracker.notifications.TimetableAlarmScheduler
 import java.time.LocalDate
+import java.time.YearMonth
 import java.time.format.TextStyle
 import java.util.Locale
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -200,6 +202,15 @@ class AttendanceViewModel(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000L),
         initialValue = AttendanceUiState()
+    )
+
+    fun observeSubjectLogsForMonth(
+        subjectId: Long,
+        month: YearMonth
+    ): Flow<List<AttendanceLog>> = repository.observeLogsForSubjectInMonth(
+        subjectId = subjectId,
+        startDate = month.atDay(1).toString(),
+        endDate = month.atEndOfMonth().toString()
     )
 
     fun addSubject(

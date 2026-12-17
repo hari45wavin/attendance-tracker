@@ -28,6 +28,11 @@ class RecordPendingClassActionCallbackTest {
             override fun observeAllSubjects(): Flow<List<Subject>> = emptyFlow()
             override fun observeAllLogs(): Flow<List<AttendanceLog>> = emptyFlow()
             override fun observeLogsForDate(date: String): Flow<List<AttendanceLog>> = emptyFlow()
+            override fun observeLogsForSubjectInMonth(
+                subjectId: Long,
+                startDate: String,
+                endDate: String
+            ): Flow<List<AttendanceLog>> = emptyFlow()
             override fun observeAllSchedules(): Flow<List<WeeklySchedule>> = emptyFlow()
             override fun observeSchedulesForDay(dayOfWeek: Int): Flow<List<WeeklySchedule>> = emptyFlow()
             override suspend fun addSubject(

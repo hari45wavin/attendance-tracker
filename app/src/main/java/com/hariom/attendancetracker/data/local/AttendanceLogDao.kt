@@ -36,6 +36,19 @@ interface AttendanceLogDao {
 
     @Query(
         """
+        SELECT * FROM attendance_logs
+        WHERE subjectId = :subjectId AND date >= :startDate AND date <= :endDate
+        ORDER BY date ASC, startTime ASC, id ASC
+        """
+    )
+    fun observeLogsForSubjectInMonth(
+        subjectId: Long,
+        startDate: String,
+        endDate: String
+    ): Flow<List<AttendanceLog>>
+
+    @Query(
+        """
         SELECT attendance_logs.id AS logId,
                attendance_logs.subjectId AS subjectId,
                subjects.name AS subjectName,

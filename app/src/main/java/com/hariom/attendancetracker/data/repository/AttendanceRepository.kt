@@ -31,6 +31,11 @@ interface AttendanceRepository {
     fun observeAllSubjects(): Flow<List<Subject>>
     fun observeAllLogs(): Flow<List<AttendanceLog>>
     fun observeLogsForDate(date: String): Flow<List<AttendanceLog>>
+    fun observeLogsForSubjectInMonth(
+        subjectId: Long,
+        startDate: String,
+        endDate: String
+    ): Flow<List<AttendanceLog>>
     fun observeAllSchedules(): Flow<List<WeeklySchedule>>
     fun observeSchedulesForDay(dayOfWeek: Int): Flow<List<WeeklySchedule>>
 

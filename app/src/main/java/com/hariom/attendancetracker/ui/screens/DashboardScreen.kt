@@ -70,6 +70,7 @@ fun DashboardScreen(
     onDeleteLog: (AttendanceLogUiModel) -> Unit,
     onUpdateSubject: (Subject, String, Int, Int, Int, Int) -> Unit,
     onDeleteSubject: (Subject) -> Unit,
+    onSubjectClick: (Subject) -> Unit,
     onAddExtraClass: () -> Unit,
     onOpenImport: () -> Unit,
     modifier: Modifier = Modifier
@@ -220,6 +221,7 @@ fun DashboardScreen(
                 DashboardSubjectCard(
                     item = subjectItem,
                     subjectLogs = logsBySubjectId[subjectItem.subject.id].orEmpty(),
+                    onSubjectClick = { onSubjectClick(subjectItem.subject) },
                     onTapLog = { logItem -> editingLog = logItem },
                     onEditSubject = { editingSubject = subjectItem.subject },
                     onDeleteSubject = { onDeleteSubject(subjectItem.subject) }
@@ -528,6 +530,7 @@ private fun TodayOptionButton(
 private fun DashboardSubjectCard(
     item: SubjectAttendanceUiModel,
     subjectLogs: List<AttendanceLogUiModel>,
+    onSubjectClick: () -> Unit,
     onTapLog: (AttendanceLogUiModel) -> Unit,
     onEditSubject: () -> Unit,
     onDeleteSubject: () -> Unit
@@ -558,7 +561,11 @@ private fun DashboardSubjectCard(
         AttendanceCalculator.Status.TargetUnreachable -> MaterialTheme.colorScheme.onErrorContainer
     }
 
-    Card(modifier = Modifier.fillMaxWidth()) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onSubjectClick)
+    ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,

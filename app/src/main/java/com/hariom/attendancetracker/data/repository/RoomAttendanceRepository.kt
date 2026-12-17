@@ -33,6 +33,17 @@ class RoomAttendanceRepository(
     override fun observeLogsForDate(date: String): Flow<List<AttendanceLog>> =
         attendanceLogDao.observeLogsForDate(date)
 
+    override fun observeLogsForSubjectInMonth(
+        subjectId: Long,
+        startDate: String,
+        endDate: String
+    ): Flow<List<AttendanceLog>> =
+        attendanceLogDao.observeLogsForSubjectInMonth(
+            subjectId = subjectId,
+            startDate = startDate,
+            endDate = endDate
+        )
+
     override fun observeAllSchedules(): Flow<List<WeeklySchedule>> =
         weeklyScheduleDao.observeAllSchedules()
 
@@ -284,14 +295,14 @@ class RoomAttendanceRepository(
         if (deleted != null) {
             if (deleted.isExtra) {
                 alarmScheduler?.cancelExtraClassAlarm(deleted.id)
-                onSlotAnswered?.invoke(
-                    deleted.subjectId,
-                    deleted.date,
-                    deleted.startTime,
-                    deleted.endTime,
-                    AttendanceStatus.CANCELLED
-                )
             }
+            onSlotAnswered?.invoke(
+                deleted.subjectId,
+                deleted.date,
+                deleted.startTime,
+                deleted.endTime,
+                AttendanceStatus.CANCELLED
+            )
             onAttendanceChanged?.invoke()
         }
     }

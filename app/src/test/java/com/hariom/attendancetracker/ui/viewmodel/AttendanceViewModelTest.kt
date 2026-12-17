@@ -14,6 +14,7 @@ import com.hariom.attendancetracker.notifications.DebugSlotEditTestResult
 import com.hariom.attendancetracker.notifications.ExtraClassAlarmResult
 import com.hariom.attendancetracker.notifications.TimetableAlarmScheduler
 import java.time.LocalDate
+import java.time.YearMonth
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -344,6 +345,31 @@ class AttendanceViewModelTest {
         collectJob.cancel()
     }
 
+    @Test
+    fun observeSubjectLogsForMonth_filtersStrictlyBySubjectAndInclusiveDateBounds() = runTest(testDispatcher) {
+        val repository = FakeAttendanceRepository()
+        val viewModel = AttendanceViewModel(
+            repository = repository,
+            todayProvider = { LocalDate.of(2026, 12, 17) }
+        )
+        val algoId = repository.addSubject("Algorithms", 75f)
+        val osId = repository.addSubject("OS", 75f)
+
+        repository.recordAttendance(algoId, "2026-11-30", "09:00", "10:00", AttendanceStatus.PRESENT)
+        repository.recordAttendance(algoId, "2026-12-01", "09:00", "10:00", AttendanceStatus.PRESENT)
+        repository.recordAttendance(algoId, "2026-12-31", "09:00", "10:00", AttendanceStatus.ABSENT)
+        repository.recordAttendance(algoId, "2027-01-01", "09:00", "10:00", AttendanceStatus.PRESENT)
+        repository.recordAttendance(osId, "2026-12-15", "11:00", "12:00", AttendanceStatus.PRESENT)
+
+        val decemberLogs = viewModel.observeSubjectLogsForMonth(
+            subjectId = algoId,
+            month = YearMonth.of(2026, 12)
+        ).first()
+
+        assertEquals(2, decemberLogs.size)
+        assertEquals(listOf("2026-12-01", "2026-12-31"), decemberLogs.map { it.date })
+    }
+
     private class FakeAttendanceRepository : AttendanceRepository {
         private var nextSubjectId = 1L
         private var nextScheduleId = 1L
@@ -357,6 +383,15 @@ class AttendanceViewModelTest {
         override fun observeAllLogs(): Flow<List<AttendanceLog>> = logs
         override fun observeLogsForDate(date: String): Flow<List<AttendanceLog>> =
             logs.map { list -> list.filter { it.date == date } }
+
+        override fun observeLogsForSubjectInMonth(
+            subjectId: Long,
+            startDate: String,
+            endDate: String
+        ): Flow<List<AttendanceLog>> = logs.map { list ->
+            list.filter { it.subjectId == subjectId && it.date in startDate..endDate }
+                .sortedWith(compareBy({ it.date }, { it.startTime }, { it.id }))
+        }
 
         override fun observeAllSchedules(): Flow<List<WeeklySchedule>> = schedules
         override fun observeSchedulesForDay(dayOfWeek: Int): Flow<List<WeeklySchedule>> =

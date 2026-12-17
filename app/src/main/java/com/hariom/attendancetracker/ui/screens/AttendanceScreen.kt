@@ -5,6 +5,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.os.Build
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
@@ -24,6 +25,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Dashboard
@@ -109,6 +111,7 @@ fun AttendanceScreen(
     val coroutineScope = rememberCoroutineScope()
 
     var selectedTab by remember { mutableStateOf(AttendanceTab.DASHBOARD) }
+    var selectedSubjectId by remember { mutableStateOf<Long?>(null) }
     var showAddSubjectDialog by remember { mutableStateOf(false) }
     var showAddScheduleDialog by remember { mutableStateOf(false) }
     var showExtraClassSheet by remember { mutableStateOf(false) }
@@ -180,83 +183,128 @@ fun AttendanceScreen(
         context.startActivity(AlarmPermissionHelper.createExactAlarmSettingsIntent(context))
     }
 
+    val selectedSubjectItem = selectedSubjectId?.let { targetId ->
+        uiState.subjects.firstOrNull { it.subject.id == targetId }
+    }
+    BackHandler(enabled = selectedSubjectItem != null) {
+        selectedSubjectId = null
+    }
+
     Scaffold(
         modifier = modifier.fillMaxSize(),
         topBar = {
-            TopAppBar(
-                title = { Text("Attendance Tracker") },
-                actions = {
-                    IconButton(onClick = { showSettingsDialog = true }) {
-                        Icon(
-                            imageVector = Icons.Default.Settings,
-                            contentDescription = "App Settings"
-                        )
+            if (selectedSubjectItem != null) {
+                TopAppBar(
+                    title = { Text(selectedSubjectItem.subject.name) },
+                    navigationIcon = {
+                        IconButton(onClick = { selectedSubjectId = null }) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "Back to dashboard"
+                            )
+                        }
+                    },
+                    actions = {
+                        IconButton(onClick = { showSettingsDialog = true }) {
+                            Icon(
+                                imageVector = Icons.Default.Settings,
+                                contentDescription = "App Settings"
+                            )
+                        }
                     }
-                }
-            )
-        },
-        bottomBar = {
-            NavigationBar {
-                NavigationBarItem(
-                    selected = selectedTab == AttendanceTab.DASHBOARD,
-                    onClick = { selectedTab = AttendanceTab.DASHBOARD },
-                    icon = { Icon(Icons.Default.Dashboard, contentDescription = null) },
-                    label = { Text(AttendanceTab.DASHBOARD.label) }
                 )
-                NavigationBarItem(
-                    selected = selectedTab == AttendanceTab.SCHEDULE,
-                    onClick = { selectedTab = AttendanceTab.SCHEDULE },
-                    icon = { Icon(Icons.Default.CalendarMonth, contentDescription = null) },
-                    label = { Text(AttendanceTab.SCHEDULE.label) }
-                )
-                NavigationBarItem(
-                    selected = selectedTab == AttendanceTab.LOGS,
-                    onClick = { selectedTab = AttendanceTab.LOGS },
-                    icon = { Icon(Icons.Default.History, contentDescription = null) },
-                    label = { Text(AttendanceTab.LOGS.label) }
-                )
-                NavigationBarItem(
-                    selected = selectedTab == AttendanceTab.IMPORT,
-                    onClick = { selectedTab = AttendanceTab.IMPORT },
-                    icon = { Icon(Icons.Default.UploadFile, contentDescription = null) },
-                    label = { Text(AttendanceTab.IMPORT.label) }
+            } else {
+                TopAppBar(
+                    title = { Text("Attendance Tracker") },
+                    actions = {
+                        IconButton(onClick = { showSettingsDialog = true }) {
+                            Icon(
+                                imageVector = Icons.Default.Settings,
+                                contentDescription = "App Settings"
+                            )
+                        }
+                    }
                 )
             }
         },
-        floatingActionButton = {
-            when (selectedTab) {
-                AttendanceTab.DASHBOARD -> {
-                    FloatingActionButton(onClick = { showAddSubjectDialog = true }) {
-                        Icon(Icons.Default.Add, contentDescription = "Add Subject")
-                    }
+        bottomBar = {
+            if (selectedSubjectItem == null) {
+                NavigationBar {
+                    NavigationBarItem(
+                        selected = selectedTab == AttendanceTab.DASHBOARD,
+                        onClick = { selectedTab = AttendanceTab.DASHBOARD },
+                        icon = { Icon(Icons.Default.Dashboard, contentDescription = null) },
+                        label = { Text(AttendanceTab.DASHBOARD.label) }
+                    )
+                    NavigationBarItem(
+                        selected = selectedTab == AttendanceTab.SCHEDULE,
+                        onClick = { selectedTab = AttendanceTab.SCHEDULE },
+                        icon = { Icon(Icons.Default.CalendarMonth, contentDescription = null) },
+                        label = { Text(AttendanceTab.SCHEDULE.label) }
+                    )
+                    NavigationBarItem(
+                        selected = selectedTab == AttendanceTab.LOGS,
+                        onClick = { selectedTab = AttendanceTab.LOGS },
+                        icon = { Icon(Icons.Default.History, contentDescription = null) },
+                        label = { Text(AttendanceTab.LOGS.label) }
+                    )
+                    NavigationBarItem(
+                        selected = selectedTab == AttendanceTab.IMPORT,
+                        onClick = { selectedTab = AttendanceTab.IMPORT },
+                        icon = { Icon(Icons.Default.UploadFile, contentDescription = null) },
+                        label = { Text(AttendanceTab.IMPORT.label) }
+                    )
                 }
-                AttendanceTab.SCHEDULE -> {
-                    if (uiState.subjects.isNotEmpty()) {
-                        FloatingActionButton(onClick = { showAddScheduleDialog = true }) {
-                            Icon(Icons.Default.Add, contentDescription = "Add Schedule")
+            }
+        },
+        floatingActionButton = {
+            if (selectedSubjectItem == null) {
+                when (selectedTab) {
+                    AttendanceTab.DASHBOARD -> {
+                        FloatingActionButton(onClick = { showAddSubjectDialog = true }) {
+                            Icon(Icons.Default.Add, contentDescription = "Add Subject")
                         }
                     }
+                    AttendanceTab.SCHEDULE -> {
+                        if (uiState.subjects.isNotEmpty()) {
+                            FloatingActionButton(onClick = { showAddScheduleDialog = true }) {
+                                Icon(Icons.Default.Add, contentDescription = "Add Schedule")
+                            }
+                        }
+                    }
+                    AttendanceTab.LOGS, AttendanceTab.IMPORT -> Unit
                 }
-                AttendanceTab.LOGS, AttendanceTab.IMPORT -> Unit
             }
         }
     ) { innerPadding ->
         Box(modifier = Modifier.padding(innerPadding)) {
-            when (selectedTab) {
-                AttendanceTab.DASHBOARD -> DashboardScreen(
-                    uiState = uiState,
-                    hasNotificationPermission = hasNotificationPermission,
-                    canScheduleExactAlarms = canScheduleExactAlarms,
-                    onRequestNotificationPermission = requestNotificationPermission,
-                    onRequestExactAlarmPermission = requestExactAlarmPermission,
-                    onMarkTodayClass = viewModel::markTodayClass,
-                    onUpdateLogStatus = viewModel::updateLogStatus,
-                    onDeleteLog = { viewModel.deleteLog(it.log) },
+            if (selectedSubjectItem != null) {
+                SubjectDetailScreen(
+                    subjectItem = selectedSubjectItem,
+                    allSubjects = uiState.subjects,
+                    monthLogsProvider = viewModel::observeSubjectLogsForMonth,
                     onUpdateSubject = viewModel::updateSubject,
-                    onDeleteSubject = viewModel::deleteSubject,
-                    onAddExtraClass = { showExtraClassSheet = true },
-                    onOpenImport = { selectedTab = AttendanceTab.IMPORT }
+                    onUpdateLogStatus = viewModel::updateLogStatus,
+                    onDeleteLog = viewModel::deleteLog,
+                    onAddExtraClass = viewModel::addExtraClass
                 )
+            } else {
+                when (selectedTab) {
+                    AttendanceTab.DASHBOARD -> DashboardScreen(
+                        uiState = uiState,
+                        hasNotificationPermission = hasNotificationPermission,
+                        canScheduleExactAlarms = canScheduleExactAlarms,
+                        onRequestNotificationPermission = requestNotificationPermission,
+                        onRequestExactAlarmPermission = requestExactAlarmPermission,
+                        onMarkTodayClass = viewModel::markTodayClass,
+                        onUpdateLogStatus = viewModel::updateLogStatus,
+                        onDeleteLog = { viewModel.deleteLog(it.log) },
+                        onUpdateSubject = viewModel::updateSubject,
+                        onDeleteSubject = viewModel::deleteSubject,
+                        onSubjectClick = { subject -> selectedSubjectId = subject.id },
+                        onAddExtraClass = { showExtraClassSheet = true },
+                        onOpenImport = { selectedTab = AttendanceTab.IMPORT }
+                    )
                 AttendanceTab.SCHEDULE -> ScheduleTabContent(
                     schedules = uiState.schedules,
                     onEditSchedule = { slot -> editingScheduleSlot = slot },
@@ -278,10 +326,11 @@ fun AttendanceScreen(
                     },
                     onDeleteLog = { viewModel.deleteLog(it.log) }
                 )
-                AttendanceTab.IMPORT -> TimetableImportScreen(
-                    viewModel = importViewModel,
-                    onNavigateToSchedule = { selectedTab = AttendanceTab.SCHEDULE }
-                )
+                    AttendanceTab.IMPORT -> TimetableImportScreen(
+                        viewModel = importViewModel,
+                        onNavigateToSchedule = { selectedTab = AttendanceTab.SCHEDULE }
+                    )
+                }
             }
         }
     }
