@@ -8,9 +8,9 @@ plugins {
 
 val appVersionCode = providers.gradleProperty("versionCode")
     .map(String::toInt)
-    .getOrElse(4)
+    .getOrElse(5)
 val appVersionName = providers.gradleProperty("versionName")
-    .getOrElse("1.3.0")
+    .getOrElse("1.3.1")
 
 val releaseKeystorePath = System.getenv("KEYSTORE_PATH")
 val releaseKeystorePassword = System.getenv("KEYSTORE_PASSWORD")
