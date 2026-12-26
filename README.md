@@ -128,3 +128,16 @@ app/src/main/java/com/hariom/attendancetracker/
    - **Optional Gemini:** Select **Gemini** (`gemini-3.8-flash`) if preferred.
    - Tap **Save Provider Settings**. Keys are encrypted on-device with Android Keystore and never stored in `BuildConfig`, logs, or backups.
 3. **Home Screen Widget:** Long-press your Android home screen → **Widgets** → add **Pending Classes**.
+
+---
+
+## License
+
+**Source-Available — Free for personal use, commercial license required for forks or commercial use.**
+
+Copyright © 2026 Hariom Joshi (`@hari45wavin`). All rights reserved.
+
+- **Free:** Download, install, inspect source code, and use locally for personal, educational, non-commercial use.
+- **Not permitted without a paid license:** Redistributing builds, publishing forks/derivative apps, rebranding, or any commercial/monetized use.
+
+See [LICENSE](LICENSE) for full terms and commercial licensing contact details.

@@ -1,0 +1,45 @@
+Attendance Tracker — Source-Available Personal Use License
+Copyright (c) 2026 Hariom Joshi (hari45wavin). All rights reserved.
+
+This software and its source code ("the Software") are NOT licensed under the
+MIT License or any open-source license. It is made publicly viewable as
+source-available software under the following terms:
+
+1. Permitted Personal Use (Free of Charge)
+   You are granted a limited, non-exclusive, non-transferable, revocable license
+   to:
+   - Download, install, and use the Software free of charge for your own
+     personal, educational, and non-commercial use.
+   - Read and inspect the source code for learning, security auditing, and
+     personal verification.
+   - Compile the Software locally solely for your own personal, non-commercial
+     use on devices you own or control.
+
+2. Restrictions (Commercial License Required)
+   Without a separate written commercial license from the copyright holder
+   (Hariom Joshi), you may NOT:
+   - Fork, modify, adapt, translate, or create derivative works of the Software
+     for public release, redistribution, or commercial use.
+   - Redistribute, republish, sublicense, rent, lease, lend, or mirror the
+     Software or its builds (in original or modified form), including on any
+     app store, marketplace, repository, or download site.
+   - Use the Software, its source code, architecture, assets, logo, or brand
+     name in any commercial product, paid service, ad-supported app, or
+     monetized offering.
+   - Remove or obscure this license notice, copyright attribution, or branding.
+
+3. Forks, Derivatives, and Commercial Licensing
+   If you wish to fork this project, publish a derivative app, redistribute
+   builds, or use any part of this Software commercially, you must first obtain
+   written permission and a paid license from the copyright holder.
+   Contact: https://github.com/hari45wavin/attendance-tracker (open an issue or
+   reach out via @hari45wavin).
+
+4. Disclaimer of Warranty
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+   IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+   FITNESS FOR A PARTICULAR PURPOSE, AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+   COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES, OR OTHER LIABILITY,
+   WHETHER IN AN ACTION OF CONTRACT, TORT, OR OTHERWISE, ARISING FROM, OUT OF
+   OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+   SOFTWARE.
