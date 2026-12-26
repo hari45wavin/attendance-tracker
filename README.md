@@ -1,6 +1,26 @@
-# Attendance Tracker
+<p align="center">
+  <img src="docs/assets/logo.png" alt="Attendance Tracker Logo" width="112" />
+</p>
 
-A native, offline-first Android application built with **Kotlin**, **Jetpack Compose**, **Material 3**, **Room**, **AlarmManager**, and **Jetpack Glance** to help students track class attendance effortlessly—without ads, accounts, or manual timetable tedium.
+<h1 align="center">Attendance Tracker</h1>
+
+<p align="center">
+  A native, offline-first Android app built with <strong>Kotlin</strong>, <strong>Jetpack Compose</strong>, <strong>Material 3</strong>, <strong>Room</strong>, <strong>AlarmManager</strong>, and <strong>Jetpack Glance</strong> to track class attendance effortlessly—without ads, accounts, or manual timetable tedium.
+</p>
+
+---
+
+## Screenshots
+
+| Dashboard & Today's Queue | Subject Calendar & Day Inspector | Weekly Schedule Editing |
+| :---: | :---: | :---: |
+| <img src="docs/screenshots/dashboard.png" alt="Dashboard showing overall attendance, today's classes quick actions, subject summary, and past logs" width="260" /> | <img src="docs/screenshots/subject_calendar.png" alt="Subject detail monthly calendar heatmap and Day Inspector bottom sheet" width="260" /> | <img src="docs/screenshots/edit_schedule_slot.png" alt="Weekly schedule screen and Edit Weekly Slot bottom sheet" width="260" /> |
+| Overall % • Quick Yes / No / Cancelled • Bunk status | Monthly heatmap • Tap any date to edit or add | In-place slot editing • Time pickers & delete |
+
+| Interactive Home Screen Widget | End-of-Class Alert & Widget Picker | Reliability & Offline Backup |
+| :---: | :---: | :---: |
+| <img src="docs/screenshots/widgets.png" alt="Live Jetpack Glance home screen widget in pending and caught-up states" width="290" /> | <img src="docs/screenshots/alerts_and_picker.png" alt="Persistent end-of-class notification with inline actions and launcher widget preview" width="290" /> | <img src="docs/screenshots/settings.png" alt="App Settings showing Notification Reliability and Offline Backup & Restore" width="245" /> |
+| Pending & caught-up states • One-tap Room sync | Inline Yes / No / Cancelled • Live 4×2 preview | Live permission checks • SAF JSON backup |
 
 ---
 
