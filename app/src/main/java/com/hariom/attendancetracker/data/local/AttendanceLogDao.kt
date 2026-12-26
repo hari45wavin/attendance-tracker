@@ -17,7 +17,9 @@ data class PendingAttendanceItem(
     val subjectName: String,
     val date: String,
     val startTime: String,
-    val endTime: String
+    val endTime: String,
+    val isExtra: Boolean = false,
+    val scheduleSlotId: Long? = null
 )
 
 /**
@@ -33,6 +35,9 @@ interface AttendanceLogDao {
 
     @Query("SELECT * FROM attendance_logs WHERE subjectId = :subjectId ORDER BY date DESC, startTime DESC, id DESC")
     fun observeLogsForSubject(subjectId: Long): Flow<List<AttendanceLog>>
+
+    @Query("SELECT * FROM attendance_logs WHERE subjectId = :subjectId")
+    suspend fun getLogsForSubject(subjectId: Long): List<AttendanceLog>
 
     @Query("SELECT * FROM attendance_logs WHERE date = :date ORDER BY startTime ASC, id ASC")
     fun observeLogsForDate(date: String): Flow<List<AttendanceLog>>
@@ -57,7 +62,9 @@ interface AttendanceLogDao {
                subjects.name AS subjectName,
                attendance_logs.date AS date,
                attendance_logs.startTime AS startTime,
-               attendance_logs.endTime AS endTime
+               attendance_logs.endTime AS endTime,
+               attendance_logs.isExtra AS isExtra,
+               attendance_logs.scheduleSlotId AS scheduleSlotId
         FROM attendance_logs
         INNER JOIN subjects ON subjects.id = attendance_logs.subjectId
         WHERE attendance_logs.date = :date AND attendance_logs.status = :status
@@ -76,7 +83,9 @@ interface AttendanceLogDao {
                subjects.name AS subjectName,
                attendance_logs.date AS date,
                attendance_logs.startTime AS startTime,
-               attendance_logs.endTime AS endTime
+               attendance_logs.endTime AS endTime,
+               attendance_logs.isExtra AS isExtra,
+               attendance_logs.scheduleSlotId AS scheduleSlotId
         FROM attendance_logs
         INNER JOIN subjects ON subjects.id = attendance_logs.subjectId
         WHERE attendance_logs.date = :date AND attendance_logs.status = :status

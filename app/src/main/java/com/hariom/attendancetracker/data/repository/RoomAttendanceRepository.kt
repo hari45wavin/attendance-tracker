@@ -95,7 +95,23 @@ class RoomAttendanceRepository(
     }
 
     override suspend fun deleteSubject(subject: Subject) {
-        subjectDao.deleteSubject(subject)
+        val deletedLogs = database.withTransaction {
+            val subjectLogs = attendanceLogDao.getLogsForSubject(subject.id)
+            subjectDao.deleteSubject(subject)
+            subjectLogs
+        }
+        deletedLogs.forEach { log ->
+            if (log.isExtra) {
+                alarmScheduler?.cancelExtraClassAlarm(log.id)
+            }
+            onSlotAnswered?.invoke(
+                log.subjectId,
+                log.date,
+                log.startTime,
+                log.endTime,
+                AttendanceStatus.CANCELLED
+            )
+        }
         alarmScheduler?.syncAllClassAlarms()
         onAttendanceChanged?.invoke()
     }

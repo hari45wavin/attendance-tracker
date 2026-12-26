@@ -166,15 +166,33 @@ private fun PendingClassWidgetRow(item: PendingAttendanceItem) {
                 .cornerRadius(12.dp)
                 .padding(10.dp)
         ) {
-            Text(
-                text = item.subjectName,
-                maxLines = 1,
-                style = TextStyle(
-                    color = GlanceTheme.colors.onSurface,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Bold
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = GlanceModifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = item.subjectName,
+                    maxLines = 1,
+                    style = TextStyle(
+                        color = GlanceTheme.colors.onSurface,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold
+                    ),
+                    modifier = GlanceModifier.defaultWeight()
                 )
-            )
+                if (item.isExtra) {
+                    Spacer(modifier = GlanceModifier.width(6.dp))
+                    Text(
+                        text = "Extra",
+                        maxLines = 1,
+                        style = TextStyle(
+                            color = GlanceTheme.colors.primary,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    )
+                }
+            }
             Spacer(modifier = GlanceModifier.height(2.dp))
             Text(
                 text = "${item.startTime} - ${item.endTime}",
@@ -212,7 +230,7 @@ private fun PendingClassWidgetRow(item: PendingAttendanceItem) {
                 )
                 Spacer(modifier = GlanceModifier.width(6.dp))
                 Button(
-                    text = "Cancelled",
+                    text = "Cancel",
                     onClick = actionRunCallback<RecordPendingClassActionCallback>(
                         actionParamsFor(item, AttendanceStatus.CANCELLED)
                     ),
@@ -237,5 +255,7 @@ private fun actionParamsFor(
     RecordPendingClassActionCallback.KEY_DATE to item.date,
     RecordPendingClassActionCallback.KEY_START_TIME to item.startTime,
     RecordPendingClassActionCallback.KEY_END_TIME to item.endTime,
-    RecordPendingClassActionCallback.KEY_STATUS to status.name
+    RecordPendingClassActionCallback.KEY_STATUS to status.name,
+    RecordPendingClassActionCallback.KEY_IS_EXTRA to item.isExtra,
+    RecordPendingClassActionCallback.KEY_SCHEDULE_SLOT_ID to (item.scheduleSlotId ?: -1L)
 )

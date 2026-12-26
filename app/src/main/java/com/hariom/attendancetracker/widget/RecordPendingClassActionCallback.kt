@@ -28,6 +28,8 @@ class RecordPendingClassActionCallback : ActionCallback {
         val endTime = parameters[KEY_END_TIME] ?: return
         val statusName = parameters[KEY_STATUS] ?: return
         val status = AttendanceStatus.entries.firstOrNull { it.name == statusName } ?: return
+        val isExtra = parameters[KEY_IS_EXTRA] ?: false
+        val scheduleSlotId = parameters[KEY_SCHEDULE_SLOT_ID]?.takeIf { it > 0L }
 
         val app = context.applicationContext as AttendanceApplication
 
@@ -39,6 +41,8 @@ class RecordPendingClassActionCallback : ActionCallback {
             startTime = startTime,
             endTime = endTime,
             status = status,
+            isExtra = isExtra,
+            scheduleSlotId = scheduleSlotId,
             cancelNotification = { notificationId ->
                 AttendanceNotificationHelper.dismissNotification(context, notificationId)
             },
@@ -57,6 +61,8 @@ class RecordPendingClassActionCallback : ActionCallback {
         startTime: String,
         endTime: String,
         status: AttendanceStatus,
+        isExtra: Boolean = false,
+        scheduleSlotId: Long? = null,
         cancelNotification: (Int) -> Unit,
         refreshWidget: suspend () -> Unit
     ) {
@@ -66,7 +72,9 @@ class RecordPendingClassActionCallback : ActionCallback {
             startTime = startTime,
             endTime = endTime,
             status = status,
-            existingLogId = logId
+            existingLogId = logId,
+            isExtra = isExtra,
+            scheduleSlotId = scheduleSlotId
         )
 
         val notificationId = ClassAlarmTimeCalculator.notificationIdForOccurrence(
@@ -86,5 +94,7 @@ class RecordPendingClassActionCallback : ActionCallback {
         val KEY_START_TIME = ActionParameters.Key<String>("widget_start_time")
         val KEY_END_TIME = ActionParameters.Key<String>("widget_end_time")
         val KEY_STATUS = ActionParameters.Key<String>("widget_status")
+        val KEY_IS_EXTRA = ActionParameters.Key<Boolean>("widget_is_extra")
+        val KEY_SCHEDULE_SLOT_ID = ActionParameters.Key<Long>("widget_schedule_slot_id")
     }
 }

@@ -1,5 +1,6 @@
 package com.hariom.attendancetracker.ui.screens
 
+import android.content.res.Configuration
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -46,6 +47,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.hariom.attendancetracker.data.local.AttendanceStatus
@@ -77,13 +79,18 @@ fun DashboardScreen(
 ) {
     var editingLog by remember { mutableStateOf<AttendanceLogUiModel?>(null) }
     var editingSubject by remember { mutableStateOf<Subject?>(null) }
+    var deletingSubject by remember { mutableStateOf<Subject?>(null) }
     var permissionBannerDismissed by remember { mutableStateOf(false) }
+    val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val logsBySubjectId = remember(uiState.logs) {
         uiState.logs.groupBy { it.log.subjectId }
     }
+    val pastCompletedLogs = remember(uiState.logs) {
+        uiState.logs.filter { it.log.status != AttendanceStatus.PENDING }
+    }
 
     LazyColumn(
-        contentPadding = PaddingValues(16.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 96.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
         modifier = modifier.fillMaxSize()
     ) {
@@ -110,7 +117,7 @@ fun DashboardScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 4.dp)
+                    .padding(top = 4.dp, end = if (isLandscape) 72.dp else 0.dp)
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
@@ -224,7 +231,7 @@ fun DashboardScreen(
                     onSubjectClick = { onSubjectClick(subjectItem.subject) },
                     onTapLog = { logItem -> editingLog = logItem },
                     onEditSubject = { editingSubject = subjectItem.subject },
-                    onDeleteSubject = { onDeleteSubject(subjectItem.subject) }
+                    onDeleteSubject = { deletingSubject = subjectItem.subject }
                 )
             }
         }
@@ -239,7 +246,7 @@ fun DashboardScreen(
             )
         }
 
-        if (uiState.logs.isEmpty()) {
+        if (pastCompletedLogs.isEmpty()) {
             item {
                 Card(
                     colors = CardDefaults.cardColors(
@@ -249,7 +256,11 @@ fun DashboardScreen(
                 ) {
                     Column(modifier = Modifier.padding(16.dp)) {
                         Text(
-                            text = "No attendance logs recorded yet",
+                            text = if (uiState.logs.isEmpty()) {
+                                "No attendance logs recorded yet"
+                            } else {
+                                "No completed logs yet (answer pending classes above)"
+                            },
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -258,7 +269,7 @@ fun DashboardScreen(
             }
         } else {
             items(
-                items = uiState.logs,
+                items = pastCompletedLogs,
                 key = { "past_log_${it.log.id}" }
             ) { logItem ->
                 PastLogCard(
@@ -298,6 +309,38 @@ fun DashboardScreen(
                     initialCancelled
                 )
                 editingSubject = null
+            }
+        )
+    }
+
+    deletingSubject?.let { targetSubject ->
+        AlertDialog(
+            onDismissRequest = { deletingSubject = null },
+            title = { Text("Delete ${targetSubject.name}?") },
+            text = {
+                Text(
+                    "This permanently deletes the subject, its weekly schedule slots, " +
+                        "all attendance logs, and dismisses any active notifications for it."
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDeleteSubject(targetSubject)
+                        deletingSubject = null
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    )
+                ) {
+                    Text("Delete")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deletingSubject = null }) {
+                    Text("Cancel")
+                }
             }
         )
     }
@@ -624,6 +667,8 @@ private fun DashboardSubjectCard(
             LinearProgressIndicator(
                 progress = { ((item.attendancePercentage ?: 0.0) / 100.0).toFloat().coerceIn(0f, 1f) },
                 color = progressColor,
+                trackColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                drawStopIndicator = {},
                 modifier = Modifier.fillMaxWidth()
             )
 
@@ -638,7 +683,7 @@ private fun DashboardSubjectCard(
                         .padding(vertical = 4.dp)
                 ) {
                     Text(
-                        text = "Past Logs (${subjectLogs.size}) • Tap a log to edit",
+                        text = "Logs (${subjectLogs.size}) • Tap a log to edit",
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.primary
                     )

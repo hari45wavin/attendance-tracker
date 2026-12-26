@@ -282,6 +282,8 @@ private fun SubjectDetailHeaderCard(
             LinearProgressIndicator(
                 progress = { ((item.attendancePercentage ?: 0.0) / 100.0).toFloat().coerceIn(0f, 1f) },
                 color = progressColor,
+                trackColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                drawStopIndicator = {},
                 modifier = Modifier.fillMaxWidth()
             )
         }
@@ -443,10 +445,10 @@ private fun CalendarDayCell(
     ) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.SpaceBetween,
+            verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
             modifier = Modifier
                 .fillMaxSize()
-                .padding(vertical = 5.dp, horizontal = 2.dp)
+                .padding(vertical = 4.dp, horizontal = 2.dp)
         ) {
             Text(
                 text = date.dayOfMonth.toString(),
@@ -472,8 +474,6 @@ private fun CalendarDayCell(
                         )
                     }
                 }
-            } else {
-                Spacer(modifier = Modifier.height(6.dp))
             }
         }
     }

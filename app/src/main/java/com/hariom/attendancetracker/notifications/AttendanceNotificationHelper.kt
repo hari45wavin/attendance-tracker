@@ -10,6 +10,7 @@ import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import com.hariom.attendancetracker.MainActivity
+import com.hariom.attendancetracker.R
 import com.hariom.attendancetracker.data.local.AttendanceLog
 import com.hariom.attendancetracker.data.local.AttendanceStatus
 
@@ -111,10 +112,9 @@ object AttendanceNotificationHelper {
         )
 
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setSmallIcon(R.drawable.ic_stat_attendance)
             .setContentTitle("Did you attend $subjectName?")
-            .setContentText("$date • $startTime - $endTime")
-            .setSubText("Class ended at $endTime")
+            .setContentText("Ended $endTime • $startTime - $endTime • $date")
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_REMINDER)
             .setOngoing(true)
